@@ -51,3 +51,25 @@ class SpendingTest {
         assertEquals("QAR 1,240", formatQar(1240.4))
     }
 }
+
+class PeriodTest {
+    private fun p(id: Long, amount: Double, date: String) =
+        Purchase(id, "M$id", Category.Food, amount, LocalDate.parse(date))
+
+    private val data = listOf(
+        p(1, 100.0, "2026-10-05"), p(2, 200.0, "2026-11-05"),
+        p(3, 50.0, "2026-12-03"), p(4, 300.0, "2025-06-01"),
+    )
+
+    @Test fun pastMonthComparesWholePreviousMonth() {
+        assertEquals(100, com.chanuka.tally.domain.changeForMonth(data, YearMonth.of(2026, 11), LocalDate.parse("2026-12-10")))
+    }
+
+    @Test fun yearSummaryAndMonthlyBars() {
+        assertEquals(350.0, com.chanuka.tally.domain.summarizeYear(data, 2026).total, 0.001)
+        val bars = com.chanuka.tally.domain.monthlyTotals(data, 2026)
+        assertEquals(12, bars.size)
+        assertEquals(200.0, bars[10], 0.001)
+        assertEquals(0.0, bars[0], 0.001)
+    }
+}

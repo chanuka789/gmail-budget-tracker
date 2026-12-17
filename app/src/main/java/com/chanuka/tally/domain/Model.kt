@@ -1,18 +1,22 @@
 package com.chanuka.tally.domain
 
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 
+/** Muted, warm category colours that sit well beside Crail. */
 enum class Category(val label: String, val argb: Long) {
-    Food("Food", 0xFFD9963A),
-    Groceries("Groceries", 0xFF8A9A4B),
-    Transport("Transport", 0xFF6B84A3),
-    Subscriptions("Subscriptions", 0xFF9A6E95),
-    Bills("Bills", 0xFF7FA08A),
-    Rent("Rent", 0xFF9C6B4E),
-    Shopping("Shopping", 0xFFCB8A93),
-    Other("Other", 0xFF9C958B),
+    Food("Food", 0xFFD08A3E),
+    Groceries("Groceries", 0xFF7F9254),
+    Transport("Transport", 0xFF5F7E9E),
+    Subscriptions("Subscriptions", 0xFF8E6A9A),
+    Bills("Bills", 0xFF5E9A8C),
+    Rent("Rent", 0xFFA8714F),
+    Shopping("Shopping", 0xFFC77B8A),
+    Other("Other", 0xFF948D82),
 }
+
+enum class Source(val label: String) { Email("Email"), Notification("Notification"), Manual("Added by you") }
 
 data class Purchase(
     val id: Long,
@@ -21,6 +25,19 @@ data class Purchase(
     /** Amount in QAR, the main currency. */
     val amount: Double,
     val date: LocalDate,
+    val time: LocalTime = LocalTime.NOON,
+    val sources: List<Source> = listOf(Source.Email),
+    val sender: String = "",
+    val summary: String = "",
+    val cardLast4: String? = null,
+)
+
+data class Subscription(
+    val name: String,
+    val category: Category,
+    val monthlyAmount: Double,
+    val nextRenewal: LocalDate,
+    val cycle: String = "Monthly",
 )
 
 data class CategoryTotal(val category: Category, val amount: Double)

@@ -71,7 +71,10 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Tally ${{ steps.version.outputs.name }}
           target_commitish: ${{ github.sha }}
+          # Tags with a dash (for example v0.1.0-test.1) are test builds.
+          prerelease: ${{ contains(steps.version.outputs.name, '-') }}
           files: Tally-*.apk
           body: |
+            ${{ contains(steps.version.outputs.name, '-') && 'Test build for review. Sample data only.' || '' }}
             Download the APK below and open it on your phone to install.
             ${{ env.SIGNED == 'true' && 'Signed release build.' || 'Debug build (signing key not added yet).' }}

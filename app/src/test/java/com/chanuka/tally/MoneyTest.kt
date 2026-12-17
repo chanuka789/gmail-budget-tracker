@@ -71,7 +71,7 @@ class MoneyTest {
 
     @Test fun convertsThroughQar() {
         val rates = mapOf("QAR" to 1.0, "USD" to 3.64, "LKR" to 0.012)
-        assertEquals(300.0, Money.convert(1.0, "USD", "LKR", rates), 0.5)
+        assertEquals(303.33, Money.convert(1.0, "USD", "LKR", rates), 0.01)
     }
 
     @Test fun merchantKeyIgnoresCaseAndSuffixes() {

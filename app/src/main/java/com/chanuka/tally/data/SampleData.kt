@@ -82,6 +82,19 @@ object SampleData {
         return out
     }
 
+    val purchases: List<Purchase> = (rows + history())
+        .map { it to day(it.monthsAgo, it.day) }
+        .filter { (_, date) -> !date.isAfter(today) }
+        .mapIndexed { i, (r, date) ->
+            Purchase(
+                id = i.toLong(), merchant = r.merchant, category = r.category, amount = r.amount,
+                date = date, time = LocalTime.parse(r.time), sources = r.sources,
+                sender = r.sender, summary = r.summary,
+                cardLast4 = if (Source.Notification in r.sources) "4821" else null,
+            )
+        }
+        .sortedWith(compareByDescending<Purchase> { it.date }.thenByDescending { it.time })
+
     val budgets: Map<Category, Double> = mapOf(
         Category.Food to 350.0,
         Category.Groceries to 600.0,

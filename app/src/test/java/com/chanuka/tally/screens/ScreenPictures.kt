@@ -44,7 +44,7 @@ import java.time.YearMonth
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
+@Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7, application = android.app.Application::class)
 @OptIn(ExperimentalRoborazziApi::class)
 class ScreenPictures {
     @get:Rule val compose = createComposeRule()

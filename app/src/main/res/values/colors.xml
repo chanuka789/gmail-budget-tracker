@@ -1,0 +1,8 @@
+<resources>
+    <!-- Brand palette, same values as ui/theme/Color.kt -->
+    <color name="tally_crail">#C15F3C</color>
+    <color name="tally_crail_deep">#9E4A2D</color>
+    <color name="tally_pampas">#F4F3EE</color>
+    <color name="tally_charcoal">#1F1E1D</color>
+    <color name="ic_launcher_background">#C15F3C</color>
+</resources>

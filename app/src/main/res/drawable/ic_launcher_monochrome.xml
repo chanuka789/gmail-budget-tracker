@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ themed icon: one colour, the lines are cut out of the receipt. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M39,28 L69,28 Q72,28 72,31 L72,80 L69,77 L66,80 L63,77 L60,80 L57,77 L54,80 L51,77 L48,80 L45,77 L42,80 L39,77 L36,80 L36,31 Q36,28 39,28 Z M43.5,37 h21 a1.75,1.75 0 0 1 0,3.5 h-21 a1.75,1.75 0 0 1 0,-3.5z M43.5,45 h21 a1.75,1.75 0 0 1 0,3.5 h-21 a1.75,1.75 0 0 1 0,-3.5z M43.5,53 h13 a1.75,1.75 0 0 1 0,3.5 h-13 a1.75,1.75 0 0 1 0,-3.5z M53,63 h11 a2.5,2.5 0 0 1 0,5 h-11 a2.5,2.5 0 0 1 0,-5z" />
+</vector>

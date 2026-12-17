@@ -72,8 +72,8 @@ object MerchantDomains {
  * a monogram in the category colour is shown instead.
  */
 @Composable
-fun MerchantLogo(merchant: String, category: Category, size: Dp = 44.dp) {
-    val domain = MerchantDomains.domainFor(merchant)
+fun MerchantLogo(merchant: String, category: Category, size: Dp = 44.dp, domain: String? = null) {
+    val domain = domain ?: MerchantDomains.domainFor(merchant)
     if (domain == null) {
         Monogram(merchant, category, size)
         return

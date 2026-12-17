@@ -61,14 +61,14 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val tally = LocalTally.current
     val later: () -> Unit = { scope.launch { snackbar.showSnackbar("This setting arrives in a later step") } }
 
-    var smartMatch by remember { mutableStateOf(true) }
-    var monthly by remember { mutableStateOf(true) }
-    var notifReading by remember { mutableStateOf(false) }
-    var newPurchases by remember { mutableStateOf(true) }
-    var budgetAlerts by remember { mutableStateOf(true) }
-    var renewals by remember { mutableStateOf(true) }
-    var lock by remember { mutableStateOf(false) }
-    var backup by remember { mutableStateOf(true) }
+    val p = tally.prefs
+    val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val aiText = when (val ai = tally.ai) {
+        com.chanuka.tally.data.AiState.NoKey -> "Not set · tap to add"
+        com.chanuka.tally.data.AiState.Ready -> "Saved, encrypted on this phone"
+        is com.chanuka.tally.data.AiState.Problem -> ai.message
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
@@ -79,33 +79,34 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item {
             Group("Connections", 1) {
                 Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
-                Row(Icons.Outlined.Key, "DeepSeek key", "Stored encrypted on this phone", onClick = later)
-                Row(Icons.Outlined.NotificationsNone, "Read payment notifications", "Google Wallet and CBQ only", checked = notifReading) { notifReading = it }
+                Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
+                Row(Icons.Outlined.NotificationsNone, "Read payment notifications", "Google Wallet and CBQ only", checked = p.readNotifications) { v -> set { it.copy(readNotifications = v) } }
             }
         }
         item {
             Group("Smart features", 2) {
-                Row(Icons.Outlined.AutoAwesome, "Help with unsure matches", "DeepSeek checks before asking you", checked = smartMatch) { smartMatch = it }
-                Row(Icons.Outlined.Summarize, "Monthly summary", "A short note in plain words", checked = monthly) { monthly = it }
+                Row(Icons.Outlined.AutoAwesome, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
+                Row(Icons.Outlined.Summarize, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
             }
         }
         item {
             Group("Money", 3) {
-                Row(Icons.Outlined.PieChart, "Budgets", "5 categories", onClick = later)
-                Row(Icons.Outlined.CurrencyExchange, "Main currency", "QAR · also USD, LKR, AED", onClick = later)
+                Row(Icons.Outlined.PieChart, "Budgets", if (tally.budgets.isEmpty()) "None yet" else "${tally.budgets.size} categories", onClick = { sheet = "budgets" })
+                Row(Icons.Outlined.CurrencyExchange, "Currencies", "QAR · also USD, LKR, AED", onClick = { sheet = "rates" })
             }
         }
         item {
             Group("Notifications", 4) {
-                Row(Icons.Outlined.NotificationsNone, "New purchases", null, checked = newPurchases) { newPurchases = it }
-                Row(Icons.Outlined.PieChart, "Budget alerts", "At 80% and 100%", checked = budgetAlerts) { budgetAlerts = it }
-                Row(Icons.Outlined.NotificationsNone, "Renewals", "3 days before", checked = renewals) { renewals = it }
+                Row(Icons.Outlined.NotificationsNone, "New purchases", null, checked = p.notifyPurchases) { v -> set { it.copy(notifyPurchases = v) } }
+                Row(Icons.Outlined.PieChart, "Budget alerts", "At 80% and 100%", checked = p.notifyBudgets) { v -> set { it.copy(notifyBudgets = v) } }
+                Row(Icons.Outlined.NotificationsNone, "Renewals", "3 days before", checked = p.notifyRenewals) { v -> set { it.copy(notifyRenewals = v) } }
+                Row(Icons.Outlined.NotificationsNone, "Deposit maturity", "A week before", checked = p.notifyDeposits) { v -> set { it.copy(notifyDeposits = v) } }
             }
         }
         item {
             Group("Security & backup", 5) {
-                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", null, checked = lock) { lock = it }
-                Row(Icons.Outlined.Backup, "Daily Google Drive backup", "Encrypted, last 7 kept", checked = backup) { backup = it }
+                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v -> set { it.copy(lock = v) } }
+                Row(Icons.Outlined.Backup, "Daily Google Drive backup", "Encrypted, last 7 kept", checked = p.backup) { v -> set { it.copy(backup = v) } }
             }
         }
         item {
@@ -116,12 +117,22 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         }
         item {
             Text(
-                "Tally 0.1 · test build. Switches here don't save yet.",
+                "Tally 0.1",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
+    }
+    SettingsSheets(sheet) { sheet = null }
+}
+
+@Composable
+private fun SettingsSheets(sheet: String?, close: () -> Unit) {
+    when (sheet) {
+        "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet(close)
+        "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
+        "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
     }
 }
 

@@ -3,6 +3,7 @@ package com.chanuka.tally.data.db
 import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Delete
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
@@ -11,13 +12,17 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** One purchase as saved on the phone. */
+/** One purchase (or cash withdrawal) as saved on the phone. */
 @Entity(tableName = "purchases", indices = [Index(value = ["sourceKey"], unique = true), Index("epochDay")])
 data class PurchaseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** Gmail message id (or notification key), so the same email is never read twice. */
+    /** Gmail message id, notification key or "manual:…", so the same message is never read twice. */
     val sourceKey: String,
     val merchant: String,
     val category: String,
@@ -32,28 +37,191 @@ data class PurchaseEntity(
     val cardLast4: String?,
     val isWithdrawal: Boolean,
     val needsCheck: Boolean,
+    /** Account the money came from: a bank account, or the cash wallet for cash spends. */
+    val accountId: Long? = null,
+    /** Website of the merchant, for its logo. */
+    val domain: String? = null,
+    val note: String? = null,
+    /** Emails and notifications joined into this purchase, e.g. "gmail:abc,notif:123". */
+    val linkedKeys: String? = null,
 )
+
+/** What the user taught Tally: this merchant always goes in this category. */
+@Entity(tableName = "merchant_rules")
+data class MerchantRuleEntity(@PrimaryKey val merchantKey: String, val category: String, val domain: String? = null)
+
+@Entity(tableName = "budgets")
+data class BudgetEntity(@PrimaryKey val category: String, val monthlyLimit: Double)
+
+/** A bank account or the cash wallet. Balances are typed in by the user; Tally never connects to a bank. */
+@Entity(tableName = "accounts")
+data class AccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** "Bank" or "Cash". */
+    val kind: String,
+    val currency: String,
+    val openingBalance: Double,
+    val openingEpochDay: Long,
+    val cardLast4: String? = null,
+)
+
+@Entity(tableName = "deposits")
+data class DepositEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bank: String,
+    val currency: String,
+    val principal: Double,
+    val ratePercent: Double,
+    val startEpochDay: Long,
+    val maturityEpochDay: Long,
+    /** "AtMaturity", "Monthly" or "Compound". */
+    val interestType: String,
+)
+
+/** Salary or other income that lands every month. */
+@Entity(tableName = "incomes")
+data class IncomeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val amount: Double,
+    val currency: String,
+    val payDay: Int,
+    val accountId: Long?,
+    val startEpochDay: Long,
+    val repeatsMonthly: Boolean,
+)
+
+@Entity(tableName = "subscriptions")
+data class SubscriptionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val domain: String?,
+    val category: String,
+    val amount: Double,
+    val currency: String,
+    /** "Weekly", "Monthly" or "Yearly". */
+    val cycle: String,
+    val nextRenewalEpochDay: Long,
+    val active: Boolean = true,
+    val autoDetected: Boolean = false,
+)
+
+@Entity(tableName = "rates")
+data class RateEntity(@PrimaryKey val code: String, val toQar: Double, val updatedMillis: Long, val manual: Boolean = false)
+
+@Entity(tableName = "summaries")
+data class SummaryEntity(@PrimaryKey val monthKey: String, val text: String, val createdMillis: Long)
 
 @Dao
 interface PurchaseDao {
     @Query("SELECT * FROM purchases ORDER BY epochDay DESC, minuteOfDay DESC")
     fun observeAll(): Flow<List<PurchaseEntity>>
 
+    @Query("SELECT * FROM purchases ORDER BY epochDay DESC, minuteOfDay DESC")
+    suspend fun all(): List<PurchaseEntity>
+
+    @Query("SELECT * FROM purchases WHERE epochDay BETWEEN :from AND :to")
+    suspend fun between(from: Long, to: Long): List<PurchaseEntity>
+
+    @Query("SELECT * FROM purchases WHERE id = :id")
+    suspend fun byId(id: Long): PurchaseEntity?
+
+    @Query("SELECT * FROM purchases WHERE needsCheck = 1")
+    suspend fun unsure(): List<PurchaseEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<PurchaseEntity>): List<Long>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(item: PurchaseEntity): Long
+
+    @Update suspend fun update(item: PurchaseEntity)
+
+    @Delete suspend fun delete(item: PurchaseEntity)
+
+    @Query("UPDATE purchases SET category = :category WHERE LOWER(merchant) = LOWER(:merchant)")
+    suspend fun recategorize(merchant: String, category: String): Int
+
     @Query("SELECT COUNT(*) FROM purchases")
     suspend fun count(): Int
+
+    @Query("DELETE FROM purchases")
+    suspend fun clear()
 }
 
-@Database(entities = [PurchaseEntity::class], version = 1, exportSchema = false)
+@Dao
+interface MoneyDao {
+    @Query("SELECT * FROM merchant_rules") suspend fun rules(): List<MerchantRuleEntity>
+    @Upsert suspend fun saveRule(rule: MerchantRuleEntity)
+
+    @Query("SELECT * FROM budgets") fun observeBudgets(): Flow<List<BudgetEntity>>
+    @Upsert suspend fun saveBudget(b: BudgetEntity)
+    @Query("DELETE FROM budgets WHERE category = :category") suspend fun deleteBudget(category: String)
+
+    @Query("SELECT * FROM accounts ORDER BY kind DESC, id") fun observeAccounts(): Flow<List<AccountEntity>>
+    @Query("SELECT * FROM accounts") suspend fun accounts(): List<AccountEntity>
+    @Upsert suspend fun saveAccount(a: AccountEntity): Long
+    @Delete suspend fun deleteAccount(a: AccountEntity)
+
+    @Query("SELECT * FROM deposits ORDER BY maturityEpochDay") fun observeDeposits(): Flow<List<DepositEntity>>
+    @Query("SELECT * FROM deposits") suspend fun deposits(): List<DepositEntity>
+    @Upsert suspend fun saveDeposit(d: DepositEntity): Long
+    @Delete suspend fun deleteDeposit(d: DepositEntity)
+
+    @Query("SELECT * FROM incomes") fun observeIncomes(): Flow<List<IncomeEntity>>
+    @Upsert suspend fun saveIncome(i: IncomeEntity): Long
+    @Delete suspend fun deleteIncome(i: IncomeEntity)
+
+    @Query("SELECT * FROM subscriptions ORDER BY active DESC, nextRenewalEpochDay") fun observeSubscriptions(): Flow<List<SubscriptionEntity>>
+    @Query("SELECT * FROM subscriptions") suspend fun subscriptions(): List<SubscriptionEntity>
+    @Upsert suspend fun saveSubscription(s: SubscriptionEntity): Long
+    @Delete suspend fun deleteSubscription(s: SubscriptionEntity)
+
+    @Query("SELECT * FROM rates") fun observeRates(): Flow<List<RateEntity>>
+    @Query("SELECT * FROM rates") suspend fun rates(): List<RateEntity>
+    @Upsert suspend fun saveRates(r: List<RateEntity>)
+
+    @Query("SELECT * FROM summaries WHERE monthKey = :key") fun observeSummary(key: String): Flow<SummaryEntity?>
+    @Query("SELECT * FROM summaries WHERE monthKey = :key") suspend fun summaryOf(key: String): SummaryEntity?
+    @Upsert suspend fun saveSummary(s: SummaryEntity)
+}
+
+@Database(
+    entities = [
+        PurchaseEntity::class, MerchantRuleEntity::class, BudgetEntity::class, AccountEntity::class,
+        DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
+    ],
+    version = 2,
+    exportSchema = false,
+)
 abstract class TallyDatabase : RoomDatabase() {
     abstract fun purchases(): PurchaseDao
+    abstract fun money(): MoneyDao
 
     companion object {
+        /** Adds the money tables and the new purchase columns, keeping every saved purchase. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf("accountId INTEGER", "domain TEXT", "note TEXT", "linkedKeys TEXT").forEach {
+                    db.execSQL("ALTER TABLE `purchases` ADD COLUMN $it")
+                }
+                db.execSQL("CREATE TABLE IF NOT EXISTS `merchant_rules` (`merchantKey` TEXT NOT NULL, `category` TEXT NOT NULL, `domain` TEXT, PRIMARY KEY(`merchantKey`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `budgets` (`category` TEXT NOT NULL, `monthlyLimit` REAL NOT NULL, PRIMARY KEY(`category`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `accounts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `kind` TEXT NOT NULL, `currency` TEXT NOT NULL, `openingBalance` REAL NOT NULL, `openingEpochDay` INTEGER NOT NULL, `cardLast4` TEXT)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `deposits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `bank` TEXT NOT NULL, `currency` TEXT NOT NULL, `principal` REAL NOT NULL, `ratePercent` REAL NOT NULL, `startEpochDay` INTEGER NOT NULL, `maturityEpochDay` INTEGER NOT NULL, `interestType` TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `incomes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `amount` REAL NOT NULL, `currency` TEXT NOT NULL, `payDay` INTEGER NOT NULL, `accountId` INTEGER, `startEpochDay` INTEGER NOT NULL, `repeatsMonthly` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `subscriptions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `domain` TEXT, `category` TEXT NOT NULL, `amount` REAL NOT NULL, `currency` TEXT NOT NULL, `cycle` TEXT NOT NULL, `nextRenewalEpochDay` INTEGER NOT NULL, `active` INTEGER NOT NULL, `autoDetected` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `rates` (`code` TEXT NOT NULL, `toQar` REAL NOT NULL, `updatedMillis` INTEGER NOT NULL, `manual` INTEGER NOT NULL, PRIMARY KEY(`code`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `summaries` (`monthKey` TEXT NOT NULL, `text` TEXT NOT NULL, `createdMillis` INTEGER NOT NULL, PRIMARY KEY(`monthKey`))")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db").build().also { instance = it }
+            instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
+                .addMigrations(MIGRATION_1_2)
+                .build().also { instance = it }
         }
     }
 }

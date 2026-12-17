@@ -1,0 +1,303 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.chanuka.tally.ui.sheets
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.chanuka.tally.data.rates.RatesClient
+import com.chanuka.tally.domain.Account
+import com.chanuka.tally.domain.AccountKind
+import com.chanuka.tally.domain.Category
+import com.chanuka.tally.domain.Currency
+import com.chanuka.tally.domain.Deposit
+import com.chanuka.tally.domain.Income
+import com.chanuka.tally.domain.InterestType
+import com.chanuka.tally.domain.Money
+import com.chanuka.tally.domain.Subscription
+import com.chanuka.tally.domain.SubscriptionFinder
+import com.chanuka.tally.ui.LocalSnackbar
+import com.chanuka.tally.ui.LocalTally
+import com.chanuka.tally.ui.components.PrimaryButton
+import com.chanuka.tally.ui.components.SecondaryButton
+import com.chanuka.tally.ui.components.TallyDialog
+import com.chanuka.tally.ui.components.TallySheet
+import com.chanuka.tally.ui.components.MerchantDomains
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+private fun fmt(v: Double) = if (v == 0.0) "" else if (v % 1.0 == 0.0) "%.0f".format(v) else "%.2f".format(v)
+
+/** Add or edit a bank account or the cash wallet, with its balance on a date. */
+@Composable
+fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val isCash = existing?.kind == AccountKind.Cash
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
+    var balance by remember { mutableStateOf(existing?.let { fmt(it.openingBalance) } ?: "") }
+    var date by remember { mutableStateOf(existing?.openingDate ?: LocalDate.now()) }
+    var last4 by remember { mutableStateOf(existing?.cardLast4 ?: "") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val opening = balance.replace(",", "").trim().toDoubleOrNull()
+
+    TallySheet(onDismiss) {
+        SheetTitle(
+            if (isCash) "Cash wallet" else if (existing == null) "Add a bank account" else "Edit account",
+            "Type the balance on a day you know it. Tally adds salary and takes away spending from then on. It never connects to your bank.",
+        )
+        if (!isCash) {
+            TallyField(name, { name = it }, "Name", hint = "e.g. CBQ salary account")
+            Spacer(Modifier.height(12.dp))
+        }
+        FieldLabel("Currency")
+        CurrencyChoices(currency) { currency = it }
+        Spacer(Modifier.height(12.dp))
+        TallyField(balance, { balance = it }, if (isCash) "Cash you have" else "Balance", number = true)
+        Spacer(Modifier.height(12.dp))
+        DateLine("Balance on", date) { date = it }
+        if (!isCash) {
+            Spacer(Modifier.height(12.dp))
+            TallyField(last4, { last4 = it.filter(Char::isDigit).take(4) }, "Card's last 4 digits (optional)", number = true,
+                hint = "Card spends from receipts then count here")
+        }
+        Spacer(Modifier.height(24.dp))
+        PrimaryButton("Save", {
+            val a = Account(existing?.id ?: 0, if (isCash) "Cash wallet" else name.trim(), existing?.kind ?: AccountKind.Bank,
+                currency, opening ?: 0.0, date, last4.takeIf { it.length == 4 })
+            scope.launch { tally.repo?.saveAccount(a); snackbar.showSnackbar("Saved ${a.name}") }
+            onDismiss()
+        }, Modifier.fillMaxWidth(), enabled = opening != null && (isCash || name.isNotBlank()))
+        if (existing != null && !isCash && existing.id > 0) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Delete account", { confirmDelete = true }, Modifier.fillMaxWidth())
+        }
+    }
+    if (confirmDelete && existing != null) {
+        TallyDialog(
+            title = "Delete ${existing.name}?",
+            text = "Its purchases stay. Salary set to land here will stop counting.",
+            confirmText = "Delete",
+            onConfirm = { scope.launch { tally.repo?.deleteAccount(existing) }; confirmDelete = false; onDismiss() },
+            onDismiss = { confirmDelete = false },
+            destructive = true,
+        )
+    }
+}
+
+@Composable
+fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    var bank by remember { mutableStateOf(existing?.bank ?: "") }
+    var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
+    var principal by remember { mutableStateOf(existing?.let { fmt(it.principal) } ?: "") }
+    var rate by remember { mutableStateOf(existing?.let { fmt(it.ratePercent) } ?: "") }
+    var start by remember { mutableStateOf(existing?.start ?: LocalDate.now()) }
+    var end by remember { mutableStateOf(existing?.maturity ?: LocalDate.now().plusYears(1)) }
+    var type by remember { mutableStateOf(existing?.interestType ?: InterestType.AtMaturity) }
+    val p = parseAmount(principal)
+    val r = rate.trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+    val preview = if (p != null && r != null && end.isAfter(start)) Deposit(0, bank, currency, p, r, start, end, type) else null
+
+    TallySheet(onDismiss) {
+        SheetTitle(if (existing == null) "Add a fixed deposit" else "Edit deposit", "You get a reminder a week before it matures.")
+        TallyField(bank, { bank = it }, "Bank", hint = "e.g. CBQ")
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Currency")
+        CurrencyChoices(currency) { currency = it }
+        Spacer(Modifier.height(12.dp))
+        TallyField(principal, { principal = it }, "Amount deposited", number = true)
+        Spacer(Modifier.height(12.dp))
+        TallyField(rate, { rate = it }, "Interest rate, % a year", number = true)
+        Spacer(Modifier.height(12.dp))
+        DateLine("Start date", start) { start = it }
+        Spacer(Modifier.height(12.dp))
+        DateLine("Maturity date", end) { end = it }
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Interest")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            InterestType.entries.forEach { t -> Choice(t.label, t == type, { type = t }) }
+        }
+        if (preview != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "At maturity: about $currency ${"%,.0f".format(Money.atMaturity(preview))}",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        PrimaryButton("Save", {
+            val d = Deposit(existing?.id ?: 0, bank.trim(), currency, p ?: 0.0, r ?: 0.0, start, end, type)
+            scope.launch { tally.repo?.saveDeposit(d) }
+            onDismiss()
+        }, Modifier.fillMaxWidth(), enabled = preview != null && bank.isNotBlank())
+        if (existing != null && existing.id > 0) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Delete deposit", { scope.launch { tally.repo?.deleteDeposit(existing) }; onDismiss() }, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Salary or other money that comes in every month. */
+@Composable
+fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val banks = tally.accounts.filter { it.id > 0 }
+    var name by remember { mutableStateOf(existing?.name ?: "Salary") }
+    var amount by remember { mutableStateOf(existing?.let { fmt(it.amount) } ?: "") }
+    var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
+    var payDay by remember { mutableStateOf(existing?.payDay?.toString() ?: "") }
+    var account by remember { mutableStateOf(existing?.accountId ?: banks.firstOrNull { it.kind == AccountKind.Bank }?.id) }
+    var repeats by remember { mutableStateOf(existing?.repeatsMonthly ?: true) }
+    var start by remember { mutableStateOf(existing?.start ?: LocalDate.now()) }
+    val v = parseAmount(amount)
+    val day = payDay.toIntOrNull()?.takeIf { it in 1..31 }
+
+    TallySheet(onDismiss) {
+        SheetTitle(if (existing == null) "Add salary or income" else "Edit income", "It's added to the account on its pay day.")
+        TallyField(name, { name = it }, "Name")
+        Spacer(Modifier.height(12.dp))
+        TallyField(amount, { amount = it }, "Amount after deductions", number = true)
+        Spacer(Modifier.height(12.dp))
+        CurrencyChoices(currency) { currency = it }
+        Spacer(Modifier.height(12.dp))
+        TallyField(payDay, { payDay = it.filter(Char::isDigit).take(2) }, "Pay day (1 to 31)", number = true,
+            hint = "A short month uses its last day")
+        Spacer(Modifier.height(12.dp))
+        DateLine("Counting from", start) { start = it }
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Goes into")
+        if (banks.isEmpty()) {
+            Text("Add a bank account first, so Tally knows where your salary lands.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                banks.forEach { a -> Choice(a.name, account == a.id, { account = a.id }) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SwitchLine("Repeats every month", null, repeats) { repeats = it }
+        Spacer(Modifier.height(24.dp))
+        PrimaryButton("Save", {
+            val i = Income(existing?.id ?: 0, name.trim().ifBlank { "Salary" }, v ?: 0.0, currency, day ?: 1, account, start, repeats)
+            scope.launch { tally.repo?.saveIncome(i) }
+            onDismiss()
+        }, Modifier.fillMaxWidth(), enabled = v != null && day != null && account != null)
+        if (existing != null && existing.id > 0) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Delete", { scope.launch { tally.repo?.deleteIncome(existing) }; onDismiss() }, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Add a subscription by hand, or edit or stop one Tally found. */
+@Composable
+fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var amount by remember { mutableStateOf(existing?.let { fmt(it.amount) } ?: "") }
+    var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
+    var cycle by remember { mutableStateOf(existing?.cycle ?: "Monthly") }
+    var next by remember { mutableStateOf(existing?.nextRenewal ?: LocalDate.now().plusMonths(1)) }
+    var category by remember { mutableStateOf(existing?.category ?: Category.Subscriptions) }
+    var website by remember { mutableStateOf(existing?.domain ?: "") }
+    val v = parseAmount(amount)
+
+    TallySheet(onDismiss) {
+        SheetTitle(if (existing == null) "Add a subscription" else name, "You get a reminder 3 days before it renews.")
+        TallyField(name, { name = it }, "Name", hint = "e.g. Netflix")
+        Spacer(Modifier.height(12.dp))
+        TallyField(amount, { amount = it }, "Price", number = true)
+        Spacer(Modifier.height(12.dp))
+        CurrencyChoices(currency) { currency = it }
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Renews")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Weekly", "Monthly", "Yearly").forEach { c -> Choice(c, c == cycle, { cycle = c }) }
+        }
+        Spacer(Modifier.height(12.dp))
+        DateLine("Next renewal", next) { next = it }
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Category")
+        CategoryChoices(category) { category = it }
+        Spacer(Modifier.height(12.dp))
+        TallyField(website, { website = it.trim().lowercase() }, "Website for the logo (optional)", hint = MerchantDomains.domainFor(name) ?: "e.g. netflix.com")
+        Spacer(Modifier.height(24.dp))
+        PrimaryButton("Save", {
+            val s = Subscription(
+                name = name.trim(), category = category,
+                monthlyAmount = SubscriptionFinder.monthlyCost(Currency.toQar(v ?: 0.0, currency, tally.rates), cycle),
+                nextRenewal = next, cycle = cycle, id = existing?.id ?: 0,
+                domain = website.ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
+                autoDetected = existing?.autoDetected ?: false,
+            )
+            scope.launch { tally.repo?.saveSubscription(s) }
+            onDismiss()
+        }, Modifier.fillMaxWidth(), enabled = v != null && name.isNotBlank())
+        if (existing != null && existing.id > 0) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(if (existing.active) "Mark as cancelled" else "Mark as active", {
+                scope.launch { tally.repo?.saveSubscription(existing.copy(active = !existing.active)) }
+                onDismiss()
+            }, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Remove from Tally", {
+                scope.launch { tally.repo?.deleteSubscription(existing); tally.repo?.ignoreSubscription(existing.name) }
+                onDismiss()
+            }, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Today's rates, with a box to set your own. */
+@Composable
+fun RatesSheet(onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val boxes = remember { Currency.supported.filter { it != "QAR" }.associateWith { mutableStateOf("") } }
+    TallySheet(onDismiss) {
+        SheetTitle("Currencies", "QAR is your main currency. Other amounts are changed to QAR with daily rates.")
+        Currency.supported.filter { it != "QAR" }.forEach { code ->
+            val now = Currency.toQar(1.0, code, tally.rates)
+            TallyField(boxes.getValue(code).value, { boxes.getValue(code).value = it }, "1 $code = %.4f QAR".format(now),
+                number = true, hint = "Your own rate (optional)")
+            Spacer(Modifier.height(8.dp))
+        }
+        Text("${RatesClient.CREDIT}. Updated once a day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        PrimaryButton("Save", {
+            scope.launch {
+                boxes.forEach { (code, box) -> box.value.replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }?.let { tally.repo?.setManualRate(code, it) } }
+                snackbar.showSnackbar("Rates saved")
+            }
+            onDismiss()
+        }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        SecondaryButton("Use daily rates again", {
+            scope.launch {
+                Currency.supported.filter { it != "QAR" }.forEach { tally.repo?.setManualRate(it, null) }
+                val err = tally.repo?.refreshRatesIfOld(force = true)
+                snackbar.showSnackbar(err ?: "Today's rates loaded")
+            }
+            onDismiss()
+        }, Modifier.fillMaxWidth())
+    }
+}

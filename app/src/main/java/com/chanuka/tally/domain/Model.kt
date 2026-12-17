@@ -30,6 +30,17 @@ data class Purchase(
     val sender: String = "",
     val summary: String = "",
     val cardLast4: String? = null,
+    /** Amount and currency as charged, before conversion to QAR. */
+    val originalAmount: Double = amount,
+    val currency: String = "QAR",
+    /** Cash taken out at an ATM: moves money to the cash wallet, so it isn't spending. */
+    val isWithdrawal: Boolean = false,
+    val accountId: Long? = null,
+    val domain: String? = null,
+    val needsCheck: Boolean = false,
+    val note: String? = null,
+    /** Gmail's id for the email, to open it in Gmail. */
+    val gmailId: String? = null,
 )
 
 data class Subscription(
@@ -38,6 +49,12 @@ data class Subscription(
     val monthlyAmount: Double,
     val nextRenewal: LocalDate,
     val cycle: String = "Monthly",
+    val id: Long = 0,
+    val domain: String? = null,
+    val amount: Double = monthlyAmount,
+    val currency: String = "QAR",
+    val active: Boolean = true,
+    val autoDetected: Boolean = false,
 )
 
 data class CategoryTotal(val category: Category, val amount: Double)

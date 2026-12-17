@@ -118,6 +118,14 @@ fun TallyApp() {
     val repo = remember { TallyRepository.get(context) }
     val stored by repo.purchases.collectAsState(initial = emptyList())
     val gmail by repo.gmail.collectAsState()
+    val ai by repo.ai.collectAsState()
+    val prefs by repo.prefs.collectAsState()
+    val budgets by repo.budgets.collectAsState(initial = emptyMap())
+    val accounts by repo.accounts.collectAsState(initial = emptyList())
+    val deposits by repo.deposits.collectAsState(initial = emptyList())
+    val incomes by repo.incomes.collectAsState(initial = emptyList())
+    val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
+    val rates by repo.rates.collectAsState()
     val scope = rememberCoroutineScope()
     val approval = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         when (val r = GoogleAuth.fromIntent(context, res.data)) {
@@ -135,11 +143,25 @@ fun TallyApp() {
             }
         }
     }
-    LaunchedEffect(Unit) { if (repo.isConnected()) repo.sync() }
+    LaunchedEffect(Unit) {
+        if (repo.isConnected()) repo.sync() else repo.refreshRatesIfOld()
+    }
+    // Sample data shows only before anything real exists, so the design can be seen on first open.
+    val sample = stored.isEmpty() && !repo.isConnected()
+    val userAccounts = accounts.any { it.kind != com.chanuka.tally.domain.AccountKind.Cash || it.openingBalance != 0.0 }
     val tally = TallyState(
-        purchases = if (stored.isEmpty()) SampleData.purchases else stored,
-        isSample = stored.isEmpty(),
+        purchases = if (sample) SampleData.purchases else stored,
+        isSample = sample,
         gmail = gmail,
+        ai = ai,
+        prefs = prefs,
+        budgets = if (sample && budgets.isEmpty()) SampleData.budgets else budgets,
+        accounts = if (sample && !userAccounts) SampleData.accounts else accounts,
+        deposits = if (sample && deposits.isEmpty()) SampleData.deposits else deposits,
+        incomes = if (sample && incomes.isEmpty()) SampleData.incomes else incomes,
+        subscriptions = if (sample && subscriptions.isEmpty()) SampleData.subscriptions else subscriptions,
+        rates = rates,
+        repo = repo,
         connectGmail = connect,
         checkNow = { if (repo.isConnected()) scope.launch { repo.sync() } else connect() },
     )

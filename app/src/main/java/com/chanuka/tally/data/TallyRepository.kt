@@ -1,45 +1,104 @@
 package com.chanuka.tally.data
 
 import android.content.Context
+import com.chanuka.tally.data.ai.Assistant
+import com.chanuka.tally.data.ai.BadKeyException
+import com.chanuka.tally.data.ai.ChatApi
+import com.chanuka.tally.data.ai.DeepSeekApi
 import com.chanuka.tally.data.auth.GoogleAuth
+import com.chanuka.tally.data.db.AccountEntity
+import com.chanuka.tally.data.db.BudgetEntity
+import com.chanuka.tally.data.db.MerchantRuleEntity
 import com.chanuka.tally.data.db.PurchaseEntity
+import com.chanuka.tally.data.db.RateEntity
+import com.chanuka.tally.data.db.SummaryEntity
 import com.chanuka.tally.data.db.TallyDatabase
 import com.chanuka.tally.data.gmail.AuthExpiredException
 import com.chanuka.tally.data.gmail.GmailClient
+import com.chanuka.tally.data.rates.RatesClient
+import com.chanuka.tally.data.secure.SecretBox
 import com.chanuka.tally.data.sync.GmailSync
 import com.chanuka.tally.data.sync.PurchaseStore
+import com.chanuka.tally.domain.Account
+import com.chanuka.tally.domain.AccountKind
 import com.chanuka.tally.domain.Category
+import com.chanuka.tally.domain.Currency
+import com.chanuka.tally.domain.Deposit
+import com.chanuka.tally.domain.Income
 import com.chanuka.tally.domain.Purchase
-import com.chanuka.tally.domain.Source
+import com.chanuka.tally.domain.Subscription
+import com.chanuka.tally.domain.SubscriptionFinder
+import com.chanuka.tally.domain.merchantKey
+import com.chanuka.tally.domain.summarize
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 
 /** Where Gmail stands, for banners and Settings. */
 sealed interface GmailState {
     data object NotConnected : GmailState
     data object Checking : GmailState
-    data class Connected(val lastSyncMillis: Long?, val lastAdded: Int) : GmailState
+    data class Connected(val lastSyncMillis: Long?, val lastAdded: Int, val aiProblem: String? = null) : GmailState
     data class NeedsSignIn(val approval: android.app.PendingIntent?) : GmailState
     data class Error(val message: String) : GmailState
 }
 
+/** Whether a DeepSeek key is set, and whether it worked last time. */
+sealed interface AiState {
+    data object NoKey : AiState
+    data object Ready : AiState
+    data class Problem(val message: String) : AiState
+}
+
 class TallyRepository private constructor(private val context: Context) {
     private val db = TallyDatabase.get(context)
-    private val prefs = context.getSharedPreferences("tally", Context.MODE_PRIVATE)
+    private val money = db.money()
+    private val prefsSp = context.getSharedPreferences("tally", Context.MODE_PRIVATE)
+    val secrets = SecretBox(context)
+    val prefsStore = PrefsStore(context)
+    val prefs: StateFlow<Prefs> = prefsStore.prefs
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _gmail = MutableStateFlow<GmailState>(
-        if (prefs.getBoolean(KEY_CONNECTED, false)) GmailState.Connected(lastSync(), 0) else GmailState.NotConnected,
+        if (prefsSp.getBoolean(KEY_CONNECTED, false)) GmailState.Connected(lastSync(), 0) else GmailState.NotConnected,
     )
     val gmail: StateFlow<GmailState> = _gmail.asStateFlow()
 
-    val purchases: Flow<List<Purchase>> = db.purchases().observeAll().map { list -> list.map { it.toPurchase() } }
+    private val _ai = MutableStateFlow<AiState>(if (secrets.has(SecretBox.DEEPSEEK_KEY)) AiState.Ready else AiState.NoKey)
+    val ai: StateFlow<AiState> = _ai.asStateFlow()
 
-    private fun lastSync(): Long? = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0 }
+    val rates: StateFlow<Map<String, Double>> = money.observeRates()
+        .map { list -> list.associate { it.code to it.toQar } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    val purchases: Flow<List<Purchase>> = db.purchases().observeAll().map { list -> list.map { it.toDomain() } }
+    val budgets: Flow<Map<Category, Double>> = money.observeBudgets().map { l -> l.associate { category(it.category) to it.monthlyLimit } }
+    val accounts: Flow<List<Account>> = money.observeAccounts().map { l -> l.map { it.toDomain() } }
+    val deposits: Flow<List<Deposit>> = money.observeDeposits().map { l -> l.map { it.toDomain() } }
+    val incomes: Flow<List<Income>> = money.observeIncomes().map { l -> l.map { it.toDomain() } }
+    val subscriptions: Flow<List<Subscription>> = combine(money.observeSubscriptions(), rates) { l, r -> l.map { it.toDomain(r) } }
+    fun summary(month: YearMonth): Flow<String?> = money.observeSummary(month.toString()).map { it?.text }
+
+    init {
+        scope.launch { ensureCashWallet() }
+    }
+
+    private fun lastSync(): Long? = prefsSp.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0 }
+    fun isConnected() = prefsSp.getBoolean(KEY_CONNECTED, false)
+
+    private fun assistant(): Assistant? = secrets.get(SecretBox.DEEPSEEK_KEY)?.let { Assistant(DeepSeekApi(it)) }
 
     /** Called after the user approves on Google's screen, or on start when already connected. */
     suspend fun sync(token: String? = null) {
@@ -50,11 +109,18 @@ class TallyRepository private constructor(private val context: Context) {
             is GoogleAuth.Result.Failed -> { _gmail.value = GmailState.Error(r.message); return }
         }
         try {
+            refreshRatesIfOld()
+            val rules = money.rules().associate { it.merchantKey to category(it.category) }
             val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
-            val result = GmailSync(GmailClient(access), store).run(lastSync())
+            val result = GmailSync(GmailClient(access), store, assistant = assistant(), rules = rules, rates = rates.value)
+                .run(lastSync())
             val now = System.currentTimeMillis()
-            prefs.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
-            _gmail.value = GmailState.Connected(now, result.added)
+            prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
+            if (result.aiProblem != null) _ai.value = AiState.Problem(result.aiProblem)
+            else if (result.askedAi > 0) _ai.value = AiState.Ready
+            afterNewPurchases()
+            _gmail.value = GmailState.Connected(now, result.added, result.aiProblem)
+            listeners.forEach { it(result.added) }
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
         } catch (e: Exception) {
@@ -62,27 +128,203 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
-    fun isConnected() = prefs.getBoolean(KEY_CONNECTED, false)
+    /** Things that run after purchases arrive: subscriptions found and last month's summary. */
+    suspend fun afterNewPurchases() {
+        detectSubscriptions()
+        if (prefs.value.monthlySummary) writeSummary(YearMonth.now().minusMonths(1), onlyIfMissing = true)
+    }
+
+    /** Hooks for notifications and widgets, set up by the app. */
+    val listeners = mutableListOf<suspend (added: Int) -> Unit>()
+
+    // ---- DeepSeek ----
+
+    /** Saves the key only if DeepSeek accepts it. Returns null on success, or what went wrong. */
+    suspend fun setDeepSeekKey(key: String, api: ChatApi = DeepSeekApi(key.trim())): String? {
+        val k = key.trim()
+        if (k.isEmpty()) { secrets.put(SecretBox.DEEPSEEK_KEY, null); _ai.value = AiState.NoKey; return null }
+        return try {
+            if (!Assistant(api).check()) "DeepSeek gave an odd answer. Try again."
+            else { secrets.put(SecretBox.DEEPSEEK_KEY, k); _ai.value = AiState.Ready; null }
+        } catch (_: BadKeyException) {
+            "DeepSeek didn't accept this key"
+        } catch (e: Exception) {
+            e.message ?: "Couldn't reach DeepSeek"
+        }
+    }
+
+    fun removeDeepSeekKey() { secrets.put(SecretBox.DEEPSEEK_KEY, null); _ai.value = AiState.NoKey }
+
+    /** Writes a short plain-words summary of [month]. Only totals per category are sent. Returns null on success. */
+    suspend fun writeSummary(month: YearMonth, onlyIfMissing: Boolean = false): String? {
+        if (onlyIfMissing && money.summaryOf(month.toString()) != null) return null
+        val a = assistant() ?: return "Add your DeepSeek key in Settings first"
+        val all = db.purchases().all().map { it.toDomain() }
+        val s = summarize(all, month)
+        if (s.total <= 0) return "No spending in that month yet"
+        return try {
+            val last = summarize(all, month.minusMonths(1)).total
+            val text = a.monthlySummary(month.toString(), s.total, last, s.byCategory.map { it.category.label to it.amount })
+                ?: return "DeepSeek gave an empty answer"
+            money.saveSummary(SummaryEntity(month.toString(), text, System.currentTimeMillis()))
+            null
+        } catch (e: Exception) {
+            e.message ?: "Couldn't reach DeepSeek"
+        }
+    }
+
+    // ---- Purchases ----
+
+    /** Moves a purchase to another category. With [rememberMerchant], every purchase from that merchant moves too, now and later. */
+    suspend fun setCategory(p: Purchase, to: Category, rememberMerchant: Boolean) {
+        val e = db.purchases().byId(p.id) ?: return
+        db.purchases().update(e.copy(category = to.name, needsCheck = false))
+        if (rememberMerchant) {
+            money.saveRule(MerchantRuleEntity(merchantKey(p.merchant), to.name, p.domain))
+            db.purchases().recategorize(p.merchant, to.name)
+        }
+    }
+
+    suspend fun markChecked(p: Purchase) { db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(needsCheck = false)) } }
+
+    suspend fun deletePurchase(p: Purchase) { db.purchases().byId(p.id)?.let { db.purchases().delete(it) } }
+
+    /** Cash or any manual spend. Cash comes out of the cash wallet. */
+    suspend fun addManual(
+        merchant: String, amount: Double, currency: String, category: Category, date: LocalDate,
+        note: String?, accountId: Long?,
+    ) {
+        val now = LocalTime.now()
+        db.purchases().insert(
+            PurchaseEntity(
+                sourceKey = "manual:${System.nanoTime()}", merchant = merchant.trim().ifBlank { category.label },
+                category = category.name, amount = amount, currency = currency,
+                amountQar = Currency.toQar(amount, currency, rates.value), epochDay = date.toEpochDay(),
+                minuteOfDay = now.hour * 60 + now.minute, sources = "Manual", sender = "Added by you",
+                summary = note.orEmpty(), cardLast4 = null, isWithdrawal = false, needsCheck = false,
+                accountId = accountId ?: cashWalletId(), note = note,
+            ),
+        )
+        afterNewPurchases()
+    }
+
+    /** Splits an ATM withdrawal into what the cash was spent on. Each part becomes a cash spend. */
+    suspend fun splitWithdrawal(w: Purchase, parts: List<Pair<Category, Double>>) {
+        val cash = cashWalletId()
+        parts.filter { it.second > 0 }.forEachIndexed { i, (c, amount) ->
+            db.purchases().insert(
+                PurchaseEntity(
+                    sourceKey = "split:${w.id}:$i:${System.nanoTime()}", merchant = c.label, category = c.name,
+                    amount = amount, currency = "QAR", amountQar = amount, epochDay = w.date.toEpochDay(),
+                    minuteOfDay = w.time.hour * 60 + w.time.minute, sources = "Manual", sender = "From ATM cash",
+                    summary = "Part of the ${w.merchant} withdrawal", cardLast4 = null, isWithdrawal = false,
+                    needsCheck = false, accountId = cash, note = "From ATM withdrawal",
+                ),
+            )
+        }
+    }
+
+    /** Joins two records of the same payment, e.g. a Wallet notification and the email that came later. */
+    suspend fun merge(keep: Purchase, other: Purchase) {
+        val a = db.purchases().byId(keep.id) ?: return
+        val b = db.purchases().byId(other.id) ?: return
+        val sources = (a.sources.split(",") + b.sources.split(",")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        // The email has the final total (tips included), so its amount wins.
+        val email = if (b.sources.contains("Email")) b else a
+        db.purchases().update(
+            a.copy(
+                amount = email.amount, amountQar = email.amountQar, currency = email.currency,
+                merchant = if (a.sources.contains("Email")) a.merchant else b.merchant,
+                sources = sources.joinToString(","), summary = email.summary.ifBlank { a.summary },
+                cardLast4 = a.cardLast4 ?: b.cardLast4, domain = a.domain ?: b.domain,
+                linkedKeys = listOfNotNull(a.linkedKeys, b.sourceKey).joinToString(","), needsCheck = false,
+            ),
+        )
+        db.purchases().delete(b)
+    }
+
+    // ---- Budgets, accounts, deposits, income, subscriptions ----
+
+    suspend fun setBudget(c: Category, limit: Double?) =
+        if (limit == null || limit <= 0) money.deleteBudget(c.name) else money.saveBudget(BudgetEntity(c.name, limit))
+
+    suspend fun saveAccount(a: Account) { money.saveAccount(a.toEntity()) }
+    suspend fun deleteAccount(a: Account) { if (a.kind != AccountKind.Cash) money.deleteAccount(a.toEntity()) }
+    suspend fun saveDeposit(d: Deposit) { money.saveDeposit(d.toEntity()) }
+    suspend fun deleteDeposit(d: Deposit) { money.deleteDeposit(d.toEntity()) }
+    suspend fun saveIncome(i: Income) { money.saveIncome(i.toEntity()) }
+    suspend fun deleteIncome(i: Income) { money.deleteIncome(i.toEntity()) }
+    suspend fun saveSubscription(s: Subscription) { money.saveSubscription(s.toEntity()) }
+    suspend fun deleteSubscription(s: Subscription) { money.deleteSubscription(s.toEntity()) }
+
+    suspend fun cashWalletId(): Long = ensureCashWallet()
+
+    private suspend fun ensureCashWallet(): Long {
+        money.accounts().firstOrNull { it.kind == "Cash" }?.let { return it.id }
+        return money.saveAccount(AccountEntity(name = "Cash wallet", kind = "Cash", currency = "QAR", openingBalance = 0.0, openingEpochDay = LocalDate.now().toEpochDay()))
+    }
+
+    /** Adds repeating payments found in the purchases, unless the user already has them or removed them. */
+    private suspend fun detectSubscriptions() {
+        val saved = money.subscriptions()
+        val known = saved.map { merchantKey(it.name) }.toSet() + ignoredSubs()
+        val found = SubscriptionFinder.find(db.purchases().all().map { it.toDomain() })
+        found.filter { merchantKey(it.merchant) !in known }.forEach { f ->
+            money.saveSubscription(
+                com.chanuka.tally.data.db.SubscriptionEntity(
+                    name = f.merchant, domain = null, category = f.category.name, amount = f.amount, currency = "QAR",
+                    cycle = f.cycle, nextRenewalEpochDay = f.nextRenewal.toEpochDay(), active = true, autoDetected = true,
+                ),
+            )
+        }
+        // Keep renewal dates moving forward for saved ones.
+        val today = LocalDate.now()
+        saved.filter { it.active && LocalDate.ofEpochDay(it.nextRenewalEpochDay).isBefore(today) }.forEach { s ->
+            var d = LocalDate.ofEpochDay(s.nextRenewalEpochDay)
+            while (d.isBefore(today)) d = when (s.cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
+            money.saveSubscription(s.copy(nextRenewalEpochDay = d.toEpochDay()))
+        }
+    }
+
+    /** Subscriptions the user deleted are not found again. */
+    fun ignoreSubscription(name: String) {
+        val set = ignoredSubs() + merchantKey(name)
+        prefsSp.edit().putStringSet(KEY_IGNORED, set).apply()
+    }
+    private fun ignoredSubs(): Set<String> = prefsSp.getStringSet(KEY_IGNORED, emptySet()).orEmpty()
+
+    // ---- Rates ----
+
+    suspend fun refreshRatesIfOld(force: Boolean = false): String? {
+        val existing = money.rates()
+        val newest = existing.filter { !it.manual }.maxOfOrNull { it.updatedMillis } ?: 0L
+        if (!force && System.currentTimeMillis() - newest < 20 * 3600_000L) return null
+        return try {
+            val fresh = RatesClient.fetch()
+            val manual = existing.filter { it.manual }.map { it.code }.toSet()
+            val now = System.currentTimeMillis()
+            money.saveRates(fresh.filterKeys { it !in manual }.map { (c, v) -> RateEntity(c, v, now) })
+            null
+        } catch (e: Exception) {
+            e.message ?: "Couldn't get today's rates"
+        }
+    }
+
+    /** A rate the user typed in. [toQar] null goes back to daily rates. */
+    suspend fun setManualRate(code: String, toQar: Double?) {
+        if (toQar == null) { money.saveRates(listOf(RateEntity(code, Currency.toQar(1.0, code), 0L, manual = false))); refreshRatesIfOld(true) }
+        else money.saveRates(listOf(RateEntity(code, toQar, System.currentTimeMillis(), manual = true)))
+    }
+
+    suspend fun ratesInfo() = money.rates()
 
     companion object {
         private const val KEY_CONNECTED = "gmail_connected"
         private const val KEY_LAST_SYNC = "gmail_last_sync"
+        private const val KEY_IGNORED = "ignored_subscriptions"
         @Volatile private var instance: TallyRepository? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: TallyRepository(context.applicationContext).also { instance = it }
         }
     }
 }
-
-private fun PurchaseEntity.toPurchase() = Purchase(
-    id = id,
-    merchant = merchant,
-    category = runCatching { Category.valueOf(category) }.getOrDefault(Category.Other),
-    amount = amountQar,
-    date = LocalDate.ofEpochDay(epochDay),
-    time = LocalTime.of(minuteOfDay / 60, minuteOfDay % 60),
-    sources = sources.split(",").mapNotNull { s -> Source.entries.firstOrNull { it.name == s.trim() } },
-    sender = sender,
-    summary = summary,
-    cardLast4 = cardLast4,
-)

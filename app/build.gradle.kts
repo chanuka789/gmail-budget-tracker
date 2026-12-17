@@ -23,6 +23,14 @@ android {
     }
 
     signingConfigs {
+        // Shared debug key, committed on purpose so every test APK has the same
+        // SHA-1 (needed for the Google sign-in client). Not a secret: it only signs test builds.
+        getByName("debug") {
+            storeFile = file("tally-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = file(releaseKeystore)
@@ -43,7 +51,7 @@ android {
             }
         }
         debug {
-            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

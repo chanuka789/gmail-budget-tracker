@@ -1,10 +1,12 @@
 name: Release APK
 
 # Run it from the Actions tab ("Run workflow"), or push a tag like v0.1.0.
+# Pushing the test-release branch publishes a test pre-release.
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: [test-release]
 
 permissions:
   contents: write
@@ -27,6 +29,9 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             NAME="${GITHUB_REF#refs/tags/v}"
             TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ "${GITHUB_REF}" == refs/heads/test-release ]]; then
+            NAME="0.1.0-test.${GITHUB_RUN_NUMBER}"
+            TAG="v${NAME}"
           else
             NAME="0.1.${GITHUB_RUN_NUMBER}"
             TAG="build-${GITHUB_RUN_NUMBER}"

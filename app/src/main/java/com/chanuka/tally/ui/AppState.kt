@@ -29,6 +29,8 @@ data class TallyState(
     val incomes: List<Income> = SampleData.incomes,
     val subscriptions: List<Subscription> = SampleData.subscriptions,
     val rates: Map<String, Double> = emptyMap(),
+    /** A notification and an email that may be one payment, waiting for "Same payment?". */
+    val duplicates: List<Pair<Purchase, Purchase>> = emptyList(),
     val connectGmail: () -> Unit = {},
     val checkNow: () -> Unit = {},
     /** Null in previews and screenshot tests, where buttons do nothing. */

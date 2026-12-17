@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -128,8 +129,9 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
-    /** Things that run after purchases arrive: subscriptions found and last month's summary. */
+    /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
     suspend fun afterNewPurchases() {
+        dedupe()
         detectSubscriptions()
         if (prefs.value.monthlySummary) writeSummary(YearMonth.now().minusMonths(1), onlyIfMissing = true)
     }
@@ -243,6 +245,102 @@ class TallyRepository private constructor(private val context: Context) {
         db.purchases().delete(b)
     }
 
+    // ---- Payment notifications and duplicates ----
+
+    private val _ignoredPairs = MutableStateFlow(prefsSp.getStringSet(KEY_PAIRS, emptySet()).orEmpty())
+    /** Pairs the user said are two different payments. */
+    val ignoredPairs: StateFlow<Set<String>> = _ignoredPairs.asStateFlow()
+
+    fun keepBoth(a: Purchase, b: Purchase) {
+        val set = _ignoredPairs.value + com.chanuka.tally.domain.Matcher.pairKey(a, b)
+        prefsSp.edit().putStringSet(KEY_PAIRS, set).apply()
+        _ignoredPairs.value = set
+    }
+
+    /** Saves a Google Wallet or CBQ payment notification. Returns true when it was new. */
+    suspend fun addFromNotification(n: com.chanuka.tally.domain.parse.PaymentNote): Boolean {
+        if (!prefs.value.readNotifications) return false
+        val r = com.chanuka.tally.domain.parse.NotificationParser.parse(n) ?: return false
+        val at = java.time.Instant.ofEpochMilli(n.postedAtMillis).atZone(java.time.ZoneId.systemDefault())
+        val rules = money.rules().associate { it.merchantKey to category(it.category) }
+        val c = rules[merchantKey(r.merchant)]
+        val id = db.purchases().insert(
+            PurchaseEntity(
+                sourceKey = "notif:${n.app}:${n.postedAtMillis}:${r.amount}", merchant = r.merchant,
+                category = (c ?: r.category).name, amount = r.amount, currency = r.currency,
+                amountQar = Currency.toQar(r.amount, r.currency, rates.value), epochDay = at.toLocalDate().toEpochDay(),
+                minuteOfDay = at.hour * 60 + at.minute, sources = "Notification",
+                sender = if (n.app == com.chanuka.tally.domain.parse.NotificationParser.WALLET) "Google Wallet" else "CBQ",
+                summary = n.text.take(140), cardLast4 = r.cardLast4, isWithdrawal = r.isWithdrawal,
+                needsCheck = c == null && !r.isWithdrawal,
+            ),
+        )
+        if (id == -1L) return false
+        afterNewPurchases()
+        listeners.forEach { it(1) }
+        return true
+    }
+
+    /**
+     * Joins a notification and an email that are one payment. Clear matches are joined at once.
+     * Unsure ones are asked to DeepSeek when "Help with unsure matches" is on; otherwise they wait for you.
+     */
+    suspend fun dedupe() {
+        val recent = db.purchases().between(LocalDate.now().minusDays(10).toEpochDay(), LocalDate.now().plusDays(1).toEpochDay()).map { it.toDomain() }
+        val pairs = com.chanuka.tally.domain.Matcher.pairs(recent, _ignoredPairs.value)
+        val a = if (prefs.value.smartMatch) assistant() else null
+        for ((n, e, m) in pairs) {
+            when (m) {
+                com.chanuka.tally.domain.Match.Same -> merge(e, n)
+                com.chanuka.tally.domain.Match.Maybe -> if (a != null) {
+                    val hours = kotlin.math.abs(java.time.Duration.between(n.date.atTime(n.time), e.date.atTime(e.time)).toMinutes()) / 60.0
+                    when (runCatching { a.samePayment(n.merchant, n.amount, e.merchant, e.amount, hours) }.getOrNull()) {
+                        true -> merge(e, n)
+                        false -> keepBoth(n, e)
+                        null -> Unit
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    // ---- Daily check ----
+
+    private fun sentAlerts(): Set<String> = prefsSp.getStringSet(KEY_SENT, emptySet()).orEmpty()
+
+    /** Budget, renewal and deposit alerts not sent yet. Marks them as sent. */
+    suspend fun newAlerts(): List<com.chanuka.tally.domain.Alert> {
+        val purchases = db.purchases().all().map { it.toDomain() }
+        val budgets = money.observeBudgets().first().associate { category(it.category) to it.monthlyLimit }
+        val subs = money.subscriptions().map { it.toDomain(rates.value) }
+        val deposits = money.deposits().map { it.toDomain() }
+        val today = LocalDate.now()
+        val all = com.chanuka.tally.domain.Alerts.budgets(purchases, budgets, YearMonth.now()) +
+            com.chanuka.tally.domain.Alerts.renewals(subs, today) +
+            com.chanuka.tally.domain.Alerts.deposits(deposits, today)
+        val sent = sentAlerts()
+        val fresh = all.filter { it.key !in sent }
+        // Keep the list short: only keys that could still come up.
+        val keep = (sent.filter { k -> all.any { it.key == k } } + fresh.map { it.key }).toSet()
+        prefsSp.edit().putStringSet(KEY_SENT, keep).apply()
+        return fresh
+    }
+
+    suspend fun summaryText(month: YearMonth): String? = money.summaryOf(month.toString())?.text
+
+    /** True the first time it's called for [key]. */
+    fun markOnce(key: String): Boolean {
+        val sent = sentAlerts()
+        if (key in sent) return false
+        prefsSp.edit().putStringSet(KEY_SENT, sent + key).apply()
+        return true
+    }
+
+    /** Hooks run at the end of the daily check (backup, widgets), set up by the app. */
+    val dailyHooks = mutableListOf<suspend (Context) -> Unit>()
+    suspend fun afterDailyCheck(context: Context) { dailyHooks.forEach { runCatching { it(context) } } }
+
     // ---- Budgets, accounts, deposits, income, subscriptions ----
 
     suspend fun setBudget(c: Category, limit: Double?) =
@@ -322,6 +420,8 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_CONNECTED = "gmail_connected"
         private const val KEY_LAST_SYNC = "gmail_last_sync"
         private const val KEY_IGNORED = "ignored_subscriptions"
+        private const val KEY_PAIRS = "kept_apart_pairs"
+        private const val KEY_SENT = "sent_alerts"
         @Volatile private var instance: TallyRepository? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: TallyRepository(context.applicationContext).also { instance = it }

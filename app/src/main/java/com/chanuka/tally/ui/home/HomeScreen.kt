@@ -153,6 +153,17 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     )
                 }
             }
+            tally.duplicates.firstOrNull()?.let { (note, email) ->
+                item {
+                    com.chanuka.tally.ui.components.SamePaymentPrompt(
+                        first = "Notification · ${note.date.format(dayFormat)} ${note.time}" to "${note.merchant} · ${formatQar(note.amount)}",
+                        second = "Email · ${email.date.format(dayFormat)} ${email.time}" to "${email.merchant} · ${formatQar(email.amount)}",
+                        amount = formatQar(email.amount),
+                        onYes = { scope.launch { tally.repo?.merge(email, note) } },
+                        onNo = { tally.repo?.keepBoth(note, email) },
+                    )
+                }
+            }
             (tally.gmail as? GmailState.Connected)?.aiProblem?.let { msg ->
                 item { TallyBanner("DeepSeek needs a look", msg, BannerKind.Error) }
             }

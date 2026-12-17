@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -64,6 +65,21 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val p = tally.prefs
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
     var sheet by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val listenerOn = remember(sheet, p.readNotifications) {
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    }
+    val exportFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val ok = runCatching {
+                val bytes = com.chanuka.tally.data.export.XlsxWriter.tallyExport(tally.purchases)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            }.isSuccess
+            snackbar.showSnackbar(if (ok) "Exported ${tally.purchases.size} purchases" else "Couldn't save the file")
+        }
+    }
     val aiText = when (val ai = tally.ai) {
         com.chanuka.tally.data.AiState.NoKey -> "Not set · tap to add"
         com.chanuka.tally.data.AiState.Ready -> "Saved, encrypted on this phone"
@@ -80,7 +96,10 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Connections", 1) {
                 Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
                 Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
-                Row(Icons.Outlined.NotificationsNone, "Read payment notifications", "Google Wallet and CBQ only", checked = p.readNotifications) { v -> set { it.copy(readNotifications = v) } }
+                Row(Icons.Outlined.NotificationsNone, "Read payment notifications", if (p.readNotifications && !listenerOn) "Allow access to finish" else "Google Wallet and CBQ only", checked = p.readNotifications) { v ->
+                    set { it.copy(readNotifications = v) }
+                    if (v && !listenerOn) sheet = "listener"
+                }
             }
         }
         item {
@@ -106,13 +125,14 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item {
             Group("Security & backup", 5) {
                 Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v -> set { it.copy(lock = v) } }
-                Row(Icons.Outlined.Backup, "Daily Google Drive backup", "Encrypted, last 7 kept", checked = p.backup) { v -> set { it.copy(backup = v) } }
+                Row(Icons.Outlined.Backup, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
+                Row(Icons.Outlined.TableChart, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
             }
         }
         item {
             Group("Look", 6) {
                 Row(Icons.Outlined.Palette, "Design preview", "Every message, pop-up and state", onClick = onDesignPreview)
-                Row(Icons.Outlined.Widgets, "Widgets", "Arrive in a later step", onClick = later)
+                Row(Icons.Outlined.Widgets, "Widgets", "Long-press your home screen, then Widgets, then Tally", onClick = {})
             }
         }
         item {
@@ -133,6 +153,20 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet(close)
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
+        "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)
+        "listener" -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            com.chanuka.tally.ui.components.TallyDialog(
+                title = "Allow Tally to read payment notifications",
+                text = "On the next screen, turn on Tally. Tally only reads Google Wallet and CBQ payment notifications and ignores every other app.",
+                confirmText = "Open settings",
+                onConfirm = {
+                    runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    close()
+                },
+                onDismiss = close,
+            )
+        }
     }
 }
 

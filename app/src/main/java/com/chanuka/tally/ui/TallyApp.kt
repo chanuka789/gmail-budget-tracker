@@ -126,6 +126,21 @@ fun TallyApp() {
     val incomes by repo.incomes.collectAsState(initial = emptyList())
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
     val rates by repo.rates.collectAsState()
+    val ignoredPairs by repo.ignoredPairs.collectAsState()
+    val pending = remember(stored, ignoredPairs) {
+        com.chanuka.tally.domain.Matcher.pairs(stored, ignoredPairs)
+            .filter { it.third == com.chanuka.tally.domain.Match.Maybe }
+            .map { it.first to it.second }
+    }
+    // Ask once for permission to send notifications (Android 13 and newer), after Gmail is connected.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(gmail is com.chanuka.tally.data.GmailState.Connected) {
+        val sp = context.getSharedPreferences("tally", android.content.Context.MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && gmail is com.chanuka.tally.data.GmailState.Connected && !sp.getBoolean("asked_notify", false)) {
+            sp.edit().putBoolean("asked_notify", true).apply()
+            askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val scope = rememberCoroutineScope()
     val approval = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         when (val r = GoogleAuth.fromIntent(context, res.data)) {
@@ -150,7 +165,9 @@ fun TallyApp() {
     val sample = stored.isEmpty() && !repo.isConnected()
     val userAccounts = accounts.any { it.kind != com.chanuka.tally.domain.AccountKind.Cash || it.openingBalance != 0.0 }
     val tally = TallyState(
-        purchases = if (sample) SampleData.purchases else stored,
+        // While "Same payment?" waits, the notification copy is left out so the payment counts once.
+        purchases = if (sample) SampleData.purchases else stored.filter { p -> pending.none { it.first.id == p.id } },
+        duplicates = pending,
         isSample = sample,
         gmail = gmail,
         ai = ai,

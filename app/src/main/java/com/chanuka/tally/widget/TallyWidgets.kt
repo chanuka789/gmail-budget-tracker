@@ -1,0 +1,144 @@
+package com.chanuka.tally.widget
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.action.actionStartActivity
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.LinearProgressIndicator
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
+import androidx.glance.background
+import androidx.glance.color.ColorProvider
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import com.chanuka.tally.MainActivity
+import com.chanuka.tally.data.TallyRepository
+import com.chanuka.tally.domain.Purchase
+import com.chanuka.tally.domain.formatQar
+import com.chanuka.tally.domain.summarize
+import kotlinx.coroutines.flow.first
+import java.time.YearMonth
+
+/** What the widgets show: this month's total, top categories and the latest payments. */
+private data class WidgetData(val total: Double, val top: List<Triple<String, Double, Long>>, val recent: List<Purchase>, val month: String)
+
+private suspend fun load(context: Context): WidgetData {
+    val repo = TallyRepository.get(context)
+    val all = repo.purchases.first()
+    val month = YearMonth.now()
+    val s = summarize(all, month)
+    val budgets = repo.budgets.first()
+    return WidgetData(
+        s.total,
+        s.byCategory.take(3).map { Triple(it.category.label, it.amount / (budgets[it.category] ?: s.total.coerceAtLeast(1.0)), it.category.argb) },
+        all.filter { !it.isWithdrawal }.take(3),
+        month.month.name.lowercase().replaceFirstChar { it.uppercase() },
+    )
+}
+
+// Same colours as the app: white or true black glass, Crail accent, Cloudy lines.
+private val surface = ColorProvider(day = Color(0xF2FFFFFF), night = Color(0xF2111111))
+private val ink = ColorProvider(day = Color(0xFF000000), night = Color(0xFFF4F3EE))
+private val muted = ColorProvider(day = Color(0xFF6E6A62), night = Color(0xFFB1ADA1))
+private val crail = ColorProvider(day = Color(0xFFC15F3C), night = Color(0xFFD4744F))
+private val track = ColorProvider(day = Color(0x33B1ADA1), night = Color(0x33B1ADA1))
+
+@Composable
+private fun Shell(content: @Composable () -> Unit) {
+    Column(
+        GlanceModifier.fillMaxSize().background(surface).cornerRadius(24.dp).padding(16.dp)
+            .clickable(actionStartActivity<MainActivity>()),
+    ) { content() }
+}
+
+@Composable
+private fun Header(d: WidgetData) {
+    Text("${d.month} so far", style = TextStyle(color = muted, fontSize = 12.sp))
+    Text(formatQar(d.total), style = TextStyle(color = ink, fontSize = 26.sp, fontWeight = FontWeight.Bold))
+}
+
+class SmallWidget : GlanceAppWidget() {
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val d = load(context)
+        provideContent { Shell { Header(d) } }
+    }
+}
+
+class MediumWidget : GlanceAppWidget() {
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val d = load(context)
+        provideContent {
+            Shell {
+                Header(d)
+                Spacer(GlanceModifier.height(10.dp))
+                if (d.top.isEmpty()) Text("No spending yet this month", style = TextStyle(color = muted, fontSize = 13.sp))
+                d.top.forEach { (label, fraction, argb) ->
+                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = TextStyle(color = ink, fontSize = 13.sp), modifier = GlanceModifier.width(96.dp))
+                        LinearProgressIndicator(
+                            progress = fraction.toFloat().coerceIn(0f, 1f),
+                            modifier = GlanceModifier.defaultWeight().height(6.dp),
+                            color = ColorProvider(day = Color(argb), night = Color(argb)),
+                            backgroundColor = track,
+                        )
+                    }
+                    Spacer(GlanceModifier.height(6.dp))
+                }
+            }
+        }
+    }
+}
+
+class LargeWidget : GlanceAppWidget() {
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val d = load(context)
+        provideContent {
+            Shell {
+                Header(d)
+                Spacer(GlanceModifier.height(12.dp))
+                Text("Latest", style = TextStyle(color = crail, fontSize = 12.sp, fontWeight = FontWeight.Medium))
+                Spacer(GlanceModifier.height(6.dp))
+                if (d.recent.isEmpty()) Text("Payments show here once Tally finds them", style = TextStyle(color = muted, fontSize = 13.sp))
+                d.recent.forEach { p ->
+                    Row(GlanceModifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(GlanceModifier.defaultWeight()) {
+                            Text(p.merchant, style = TextStyle(color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                            Text(p.category.label, style = TextStyle(color = muted, fontSize = 12.sp))
+                        }
+                        Text(formatQar(p.amount), style = TextStyle(color = ink, fontSize = 14.sp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+class SmallWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = SmallWidget() }
+class MediumWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = MediumWidget() }
+class LargeWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = LargeWidget() }
+
+object TallyWidgets {
+    suspend fun refresh(context: Context) {
+        runCatching { SmallWidget().updateAll(context) }
+        runCatching { MediumWidget().updateAll(context) }
+        runCatching { LargeWidget().updateAll(context) }
+    }
+}

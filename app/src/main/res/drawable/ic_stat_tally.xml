@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small white receipt for the status bar. Android tints it; the notification uses Crail as its accent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M6,2h12a1,1 0,0 1,1 1v18.2l-2.5,-1.6 -2.5,1.6 -2,-1.4 -2,1.4 -2.5,-1.6L5,21.2V3a1,1 0,0 1,1 -1zM8,7v1.8h8V7zM8,10.6v1.8h8v-1.8zM8,14.2V16h5v-1.8z" />
+</vector>

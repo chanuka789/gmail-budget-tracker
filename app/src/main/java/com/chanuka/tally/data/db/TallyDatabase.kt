@@ -19,6 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** One purchase (or cash withdrawal) as saved on the phone. */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "purchases", indices = [Index(value = ["sourceKey"], unique = true), Index("epochDay")])
 data class PurchaseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -47,13 +48,16 @@ data class PurchaseEntity(
 )
 
 /** What the user taught Tally: this merchant always goes in this category. */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "merchant_rules")
 data class MerchantRuleEntity(@PrimaryKey val merchantKey: String, val category: String, val domain: String? = null)
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "budgets")
 data class BudgetEntity(@PrimaryKey val category: String, val monthlyLimit: Double)
 
 /** A bank account or the cash wallet. Balances are typed in by the user; Tally never connects to a bank. */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "accounts")
 data class AccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -66,6 +70,7 @@ data class AccountEntity(
     val cardLast4: String? = null,
 )
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "deposits")
 data class DepositEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -80,6 +85,7 @@ data class DepositEntity(
 )
 
 /** Salary or other income that lands every month. */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "incomes")
 data class IncomeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -92,6 +98,7 @@ data class IncomeEntity(
     val repeatsMonthly: Boolean,
 )
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "subscriptions")
 data class SubscriptionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -107,9 +114,11 @@ data class SubscriptionEntity(
     val autoDetected: Boolean = false,
 )
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "rates")
 data class RateEntity(@PrimaryKey val code: String, val toQar: Double, val updatedMillis: Long, val manual: Boolean = false)
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "summaries")
 data class SummaryEntity(@PrimaryKey val monthKey: String, val text: String, val createdMillis: Long)
 
@@ -183,6 +192,18 @@ interface MoneyDao {
     @Upsert suspend fun saveRates(r: List<RateEntity>)
 
     @Query("SELECT * FROM summaries WHERE monthKey = :key") fun observeSummary(key: String): Flow<SummaryEntity?>
+    @Query("SELECT * FROM merchant_rules") suspend fun allRules(): List<MerchantRuleEntity>
+    @Query("SELECT * FROM budgets") suspend fun budgets(): List<BudgetEntity>
+    @Query("SELECT * FROM incomes") suspend fun incomes(): List<IncomeEntity>
+    @Query("SELECT * FROM summaries") suspend fun summaries(): List<SummaryEntity>
+    @Insert suspend fun putPurchases(l: List<PurchaseEntity>)
+    @Insert suspend fun putRules(l: List<MerchantRuleEntity>)
+    @Insert suspend fun putBudgets(l: List<BudgetEntity>)
+    @Insert suspend fun putAccounts(l: List<AccountEntity>)
+    @Insert suspend fun putDeposits(l: List<DepositEntity>)
+    @Insert suspend fun putIncomes(l: List<IncomeEntity>)
+    @Insert suspend fun putSubscriptions(l: List<SubscriptionEntity>)
+    @Insert suspend fun putSummaries(l: List<SummaryEntity>)
     @Query("SELECT * FROM summaries WHERE monthKey = :key") suspend fun summaryOf(key: String): SummaryEntity?
     @Upsert suspend fun saveSummary(s: SummaryEntity)
 }

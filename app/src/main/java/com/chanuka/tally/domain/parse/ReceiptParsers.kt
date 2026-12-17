@@ -113,6 +113,10 @@ object ReceiptParsers {
         )
     }
 
+    /** True when the email talks about money spent, so it is worth asking DeepSeek. */
+    fun looksLikeReceipt(email: EmailIn): Boolean =
+        receiptWords.containsMatchIn(email.subject + "\n" + email.text.take(3000)) && findAmount(email.text) != null
+
     fun senderName(from: String): String {
         val name = from.substringBefore("<").trim().trim('"')
         if (name.isNotBlank() && !name.contains("@")) return name

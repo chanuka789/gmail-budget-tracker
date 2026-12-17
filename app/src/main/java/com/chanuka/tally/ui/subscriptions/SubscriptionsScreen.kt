@@ -20,6 +20,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.chanuka.tally.data.SampleData
+import androidx.compose.material.icons.outlined.Autorenew
+import com.chanuka.tally.ui.components.pressable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import com.chanuka.tally.domain.formatQar
 import com.chanuka.tally.ui.BottomBarSpace
 import com.chanuka.tally.ui.LocalSnackbar
@@ -43,11 +49,14 @@ private val renewFormat = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
 fun SubscriptionsScreen() {
-    val subs = SampleData.subscriptions
+    val tally = com.chanuka.tally.ui.LocalTally.current
+    val all = tally.subscriptions
+    val subs = all.filter { it.active }
+    val ended = all.filter { !it.active }
     val monthly = subs.sumOf { it.monthlyAmount }
-    val soon = subs.filter { ChronoUnit.DAYS.between(SampleData.today, it.nextRenewal) <= 3 }
-    val snackbar = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val soon = subs.filter { ChronoUnit.DAYS.between(SampleData.today, it.nextRenewal) in 0..3 }
+    var editing by remember { mutableStateOf<com.chanuka.tally.domain.Subscription?>(null) }
+    var adding by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
@@ -68,18 +77,27 @@ fun SubscriptionsScreen() {
                 Column(Modifier.enterOnce(2)) {
                     TallyBanner(
                         "${s.name} renews ${daysText(s.nextRenewal)}",
-                        "${formatQar(s.monthlyAmount)} on ${s.nextRenewal.format(renewFormat)}.",
+                        "${formatQar(tally.inQar(s.amount, s.currency))} on ${s.nextRenewal.format(renewFormat)}.",
                         kind = BannerKind.Warning,
                     )
                 }
             }
         }
-        item {
+        if (subs.isEmpty()) {
+            item {
+                com.chanuka.tally.ui.components.StateMessage(
+                    icon = androidx.compose.material.icons.Icons.Outlined.Autorenew,
+                    title = "No subscriptions yet",
+                    text = "Tally finds them in your receipts once a payment repeats. You can add one by hand too.",
+                )
+            }
+        }
+        if (subs.isNotEmpty()) item {
             TallyCard(Modifier.enterOnce(3), padding = 8.dp) {
                 subs.forEachIndexed { i, s ->
                     if (i > 0) ThinDivider(Modifier.padding(start = 68.dp, end = 12.dp))
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MerchantLogo(s.name, s.category)
+                    Row(Modifier.fillMaxWidth().pressable { if (!tally.isSample) editing = s }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MerchantLogo(s.name, s.category, domain = s.domain)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(s.name, style = MaterialTheme.typography.titleSmall)
@@ -91,7 +109,10 @@ fun SubscriptionsScreen() {
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(formatQar(s.monthlyAmount), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (s.currency == "QAR") formatQar(s.amount) else "${s.currency} ${"%,.2f".format(s.amount)}",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
                             Text(s.cycle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -99,13 +120,27 @@ fun SubscriptionsScreen() {
             }
         }
         item {
-            SecondaryButton(
-                "Add a subscription",
-                { scope.launch { snackbar.showSnackbar("Adding by hand comes in a later step") } },
-                Modifier.fillMaxWidth().enterOnce(4),
-            )
+            SecondaryButton("Add a subscription", { adding = true }, Modifier.fillMaxWidth().enterOnce(4))
+        }
+        if (ended.isNotEmpty()) {
+            item { com.chanuka.tally.ui.components.SectionHeader("Cancelled") }
+            item {
+                TallyCard(padding = 8.dp) {
+                    ended.forEachIndexed { i, s ->
+                        if (i > 0) ThinDivider(Modifier.padding(start = 68.dp, end = 12.dp))
+                        Row(Modifier.fillMaxWidth().pressable { editing = s }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            MerchantLogo(s.name, s.category, domain = s.domain)
+                            Spacer(Modifier.width(14.dp))
+                            Text(s.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            Text("Cancelled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
     }
+    if (adding) com.chanuka.tally.ui.sheets.SubscriptionSheet(null) { adding = false }
+    editing?.let { s -> com.chanuka.tally.ui.sheets.SubscriptionSheet(s) { editing = null } }
 }
 
 private fun daysText(date: java.time.LocalDate): String {

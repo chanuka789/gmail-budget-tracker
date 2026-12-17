@@ -32,11 +32,13 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,7 +103,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
         if (period.wholeYear) summarizeYear(all, period.month.year) else summarize(all, period.month)
     }
     val change = remember(period, all) { if (period.wholeYear) null else changeForMonth(all, period.month, today) }
-    val budgets = remember(summary) { budgetUse(summary, SampleData.budgets) }
+    val budgets = remember(summary, tally.budgets) { budgetUse(summary, tally.budgets) }
+    var sheet by remember { mutableStateOf<String?>(null) }
     val yearBars = remember(period.month.year, all) { monthlyTotals(all, period.month.year) }
     val recent = remember(period, all) {
         all.filter { if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month }.take(5)
@@ -141,6 +144,18 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 }
             }
             item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) } }
+            if (tally.unsure.isNotEmpty()) {
+                item {
+                    TallyBanner(
+                        "${tally.unsure.size} ${if (tally.unsure.size == 1) "purchase" else "purchases"} to check",
+                        "Tally wasn't sure about these. A quick look keeps your totals right.",
+                        BannerKind.Warning, action = "Review", onAction = onSeeAll,
+                    )
+                }
+            }
+            (tally.gmail as? GmailState.Connected)?.aiProblem?.let { msg ->
+                item { TallyBanner("DeepSeek needs a look", msg, BannerKind.Error) }
+            }
             item { Box(Modifier.enterOnce(1)) { PeriodSelector(period, current, onPeriod) } }
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).enterOnce(2), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -202,16 +217,28 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                         }
                     }
                 }
-                if (!period.wholeYear && budgets.isNotEmpty()) {
+                if (!period.wholeYear && period.month.isBefore(current)) {
+                    item { MonthlySummaryCard(period.month, Modifier.enterOnce(5)) }
+                }
+                if (!period.wholeYear) {
                     item {
-                        TallyCard(Modifier.enterOnce(5)) {
+                        TallyCard(Modifier.enterOnce(5), onClick = { sheet = "budgets" }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Budgets", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                                 val over = budgets.count { it.fraction >= 1f }
                                 if (over > 0) Text("$over over", style = MaterialTheme.typography.labelMedium, color = Negative)
+                                else Text("Edit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             }
                             Spacer(Modifier.height(16.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { budgets.forEach { BudgetBar(it) } }
+                            if (budgets.isEmpty()) {
+                                Text(
+                                    "Set a monthly limit for the categories you want to watch.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { budgets.forEach { BudgetBar(it) } }
+                            }
                         }
                     }
                 }
@@ -221,9 +248,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                             Column(Modifier.weight(1f)) {
                                 Text("Accounts & deposits", style = MaterialTheme.typography.titleLarge)
                                 Spacer(Modifier.height(4.dp))
-                                val total = SampleData.accounts.sumOf { it.qarValue }
                                 Text(
-                                    "${formatQar(total)} across ${SampleData.accounts.size} accounts · ${SampleData.deposits.size} deposits",
+                                    "${formatQar(tally.netWorthQar)} across ${tally.accounts.size} accounts · ${tally.deposits.size} deposits",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -250,11 +276,53 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 .align(Alignment.BottomEnd)
                 .padding(end = 24.dp, bottom = BottomBarSpace + 8.dp)
                 .size(56.dp)
-                .pressable { scope.launch { snackbar.showSnackbar("Adding cash spends comes in a later step") } }
+                .pressable { sheet = "add" }
                 .background(MaterialTheme.colorScheme.primary, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Filled.Add, "Add cash spend", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+        }
+    }
+    when (sheet) {
+        "add" -> com.chanuka.tally.ui.sheets.AddSpendSheet { sheet = null }
+        "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet { sheet = null }
+    }
+}
+
+/** A short note on a finished month, written by DeepSeek from the category totals. */
+@Composable
+private fun MonthlySummaryCard(month: YearMonth, modifier: Modifier = Modifier) {
+    val tally = LocalTally.current
+    val repo = tally.repo
+    val scope = rememberCoroutineScope()
+    val flow = remember(month, repo) { repo?.summary(month) ?: kotlinx.coroutines.flow.flowOf(null) }
+    val text by flow.collectAsState(initial = null)
+    var busy by remember(month) { mutableStateOf(false) }
+    var problem by remember(month) { mutableStateOf<String?>(null) }
+    val sample = tally.isSample
+    if (!tally.prefs.monthlySummary && text == null) return
+    TallyCard(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("${month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} in a few words", style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        val body = when {
+            sample -> "You spent most on groceries and food, about the same as the month before. Transport went down after fewer late-night rides."
+            text != null -> text!!
+            busy -> "Writing…"
+            problem != null -> problem!!
+            tally.ai is com.chanuka.tally.data.AiState.NoKey -> "Add your DeepSeek key in Settings to get a short summary of each month."
+            else -> "No summary for this month yet."
+        }
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!sample && text == null && !busy && tally.ai !is com.chanuka.tally.data.AiState.NoKey && repo != null) {
+            Spacer(Modifier.height(12.dp))
+            com.chanuka.tally.ui.components.SecondaryButton("Write summary", {
+                busy = true
+                scope.launch { problem = repo.writeSummary(month); busy = false }
+            })
         }
     }
 }
@@ -349,17 +417,27 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
         modifier = Modifier.fillMaxWidth().let { if (onClick != null) it.pressable(onClick) else it }.then(modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MerchantLogo(p.merchant, p.category)
+        MerchantLogo(p.merchant, p.category, domain = p.domain)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(p.merchant, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(p.merchant, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (p.needsCheck) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(8.dp).background(Warning, CircleShape))
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
-                "${p.category.label} · ${p.date.format(dayFormat)}",
+                "${if (p.isWithdrawal) "Cash withdrawal" else p.category.label} · ${p.date.format(dayFormat)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(formatQar(p.amount), style = MaterialTheme.typography.titleSmall)
+        Text(
+            if (p.isWithdrawal) "→ ${formatQar(p.amount)}" else formatQar(p.amount),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (p.isWithdrawal) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

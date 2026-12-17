@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -183,28 +184,42 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** Small pop-up on the same screen with a brief of the email the payment came from. */
+/** Small pop-up on the same screen with a brief of the email the payment came from, and ways to fix it. */
 @Composable
 private fun EmailBriefSheet(p: Purchase, onDismiss: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val tally = LocalTally.current
+    val context = LocalContext.current
+    var next by remember { mutableStateOf<String?>(null) }
     TallySheet(onDismiss) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MerchantLogo(p.merchant, p.category, size = 56.dp)
+            MerchantLogo(p.merchant, p.category, size = 56.dp, domain = p.domain)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(p.merchant, style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(4.dp))
-                Pill(p.category.label, p.category.color)
+                if (p.isWithdrawal) Pill("Cash withdrawal", MaterialTheme.colorScheme.primary) else Pill(p.category.label, p.category.color)
             }
         }
         Spacer(Modifier.height(20.dp))
         Text(formatQar(p.amount), style = MaterialTheme.typography.displayMedium)
+        if (p.currency != "QAR") {
+            Text("Charged as ${p.currency} ${"%,.2f".format(p.originalAmount)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(
             "${p.date.format(fullDate)} at ${p.time}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (p.needsCheck) {
+            Spacer(Modifier.height(16.dp))
+            com.chanuka.tally.ui.components.TallyBanner(
+                "Please check this one", "Tally read this email but wasn't sure about the shop or the amount.",
+                com.chanuka.tally.ui.components.BannerKind.Warning, action = "Looks right",
+                onAction = { scope.launch { tally.repo?.markChecked(p) }; onDismiss() },
+            )
+        }
         Spacer(Modifier.height(20.dp))
         TallyCard(padding = 16.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,10 +228,10 @@ private fun EmailBriefSheet(p: Purchase, onDismiss: () -> Unit) {
                     null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Email brief", style = MaterialTheme.typography.titleSmall)
+                Text(if (Source.Email in p.sources) "Email brief" else "Details", style = MaterialTheme.typography.titleSmall)
             }
             Spacer(Modifier.height(8.dp))
-            Text(p.summary.ifBlank { "Added by you." }, style = MaterialTheme.typography.bodyMedium)
+            Text(p.summary.ifBlank { p.note ?: "Added by you." }, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             ThinDivider()
             Spacer(Modifier.height(4.dp))
@@ -226,12 +241,33 @@ private fun EmailBriefSheet(p: Purchase, onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SecondaryButton("Fix details", {
-                scope.launch { snackbar.showSnackbar("Editing comes with the real data") }
-            }, Modifier.weight(1f))
-            PrimaryButton("Open in Gmail", {
-                scope.launch { snackbar.showSnackbar("Opens Gmail once it's connected") }
+            if (p.isWithdrawal) SecondaryButton("Split cash", { next = "split" }, Modifier.weight(1f))
+            else SecondaryButton("Change category", { next = "category" }, Modifier.weight(1f))
+            PrimaryButton(if (p.gmailId != null) "Open in Gmail" else "Delete", {
+                if (p.gmailId != null) {
+                    val ok = runCatching {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://mail.google.com/mail/u/0/#all/${p.gmailId}")))
+                    }.isSuccess
+                    if (!ok) scope.launch { snackbar.showSnackbar("Couldn't open Gmail") }
+                } else next = "delete"
             }, Modifier.weight(1f))
         }
+        if (p.gmailId != null && !tally.isSample) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Delete from Tally", { next = "delete" }, Modifier.fillMaxWidth())
+        }
+    }
+    when (next) {
+        "category" -> com.chanuka.tally.ui.sheets.ChangeCategorySheet(p) { next = null; onDismiss() }
+        "split" -> com.chanuka.tally.ui.sheets.SplitCashSheet(p) { next = null; onDismiss() }
+        "delete" -> com.chanuka.tally.ui.components.TallyDialog(
+            title = "Delete this payment?",
+            text = "It leaves your totals. The email stays in Gmail and won't be read again.",
+            confirmText = "Delete",
+            onConfirm = { scope.launch { tally.repo?.deletePurchase(p); snackbar.showSnackbar("Deleted") }; next = null; onDismiss() },
+            onDismiss = { next = null },
+            destructive = true,
+        )
     }
 }

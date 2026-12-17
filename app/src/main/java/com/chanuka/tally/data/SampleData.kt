@@ -4,6 +4,10 @@ import com.chanuka.tally.domain.Category
 import com.chanuka.tally.domain.Purchase
 import com.chanuka.tally.domain.Source
 import com.chanuka.tally.domain.Subscription
+import com.chanuka.tally.domain.Account
+import com.chanuka.tally.domain.AccountKind
+import com.chanuka.tally.domain.Deposit
+import com.chanuka.tally.domain.Income
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.random.Random
@@ -111,17 +115,17 @@ object SampleData {
         Subscription("Gym membership", Category.Other, 250.0, today.plusDays(27)),
     ).sortedBy { it.nextRenewal }
 
-    data class Account(val name: String, val bank: String, val currency: String, val balance: Double, val qarValue: Double, val last4: String?)
-    data class Deposit(val bank: String, val currency: String, val principal: Double, val ratePercent: Double, val start: LocalDate, val maturity: LocalDate)
-
     val accounts = listOf(
-        Account("Salary account", "CBQ", "QAR", 12_480.0, 12_480.0, "4821"),
-        Account("Savings", "CBQ", "QAR", 25_000.0, 25_000.0, null),
-        Account("Home account", "Commercial Bank (Sri Lanka)", "LKR", 640_000.0, 7_900.0, null),
+        Account(-1, "CBQ salary account", AccountKind.Bank, "QAR", 12_480.0, today, "4821"),
+        Account(-2, "CBQ savings", AccountKind.Bank, "QAR", 25_000.0, today),
+        Account(-3, "Commercial Bank (Sri Lanka)", AccountKind.Bank, "LKR", 640_000.0, today),
+        Account(-4, "Cash wallet", AccountKind.Cash, "QAR", 420.0, today),
     )
 
     val deposits = listOf(
-        Deposit("CBQ", "QAR", 20_000.0, 4.25, today.minusMonths(5), today.plusMonths(7)),
-        Deposit("Commercial Bank (Sri Lanka)", "LKR", 1_000_000.0, 9.5, today.minusMonths(10), today.plusDays(42)),
+        Deposit(-1, "CBQ", "QAR", 20_000.0, 4.25, today.minusMonths(5), today.plusMonths(7)),
+        Deposit(-2, "Commercial Bank (Sri Lanka)", "LKR", 1_000_000.0, 9.5, today.minusMonths(10), today.plusDays(42)),
     )
+
+    val incomes = listOf(Income(-1, "Salary", 15_000.0, "QAR", 25, -1, today.minusYears(1)))
 }

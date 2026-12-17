@@ -45,6 +45,7 @@ import com.chanuka.tally.domain.Purchase
 import com.chanuka.tally.domain.Source
 import com.chanuka.tally.domain.formatQar
 import com.chanuka.tally.ui.BottomBarSpace
+import com.chanuka.tally.ui.LocalTally
 import com.chanuka.tally.ui.LocalSnackbar
 import com.chanuka.tally.ui.components.InfoRow
 import com.chanuka.tally.ui.components.MerchantLogo
@@ -78,8 +79,9 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
     var category by remember { mutableStateOf<Category?>(null) }
     var open by remember { mutableStateOf<Purchase?>(null) }
 
-    val inPeriod = remember(period) {
-        SampleData.purchases.filter {
+    val all = LocalTally.current.purchases
+    val inPeriod = remember(period, all) {
+        all.filter {
             if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month
         }
     }

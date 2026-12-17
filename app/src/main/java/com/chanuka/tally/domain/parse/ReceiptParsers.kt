@@ -1,0 +1,125 @@
+package com.chanuka.tally.domain.parse
+
+import com.chanuka.tally.domain.Category
+import com.chanuka.tally.domain.Currency
+
+/** One email, as much as the readers need. */
+data class EmailIn(val id: String, val from: String, val subject: String, val text: String, val receivedAtMillis: Long)
+
+/** What a reader found. [confident] is false when Tally should ask DeepSeek or the user. */
+data class ParsedReceipt(
+    val merchant: String,
+    val amount: Double,
+    val currency: String,
+    val category: Category,
+    val cardLast4: String? = null,
+    val isWithdrawal: Boolean = false,
+    val confident: Boolean = true,
+)
+
+interface ReceiptReader {
+    fun canRead(email: EmailIn): Boolean
+    fun read(email: EmailIn): ParsedReceipt?
+}
+
+/**
+ * Fixed readers for the main senders, then a careful general reader.
+ * The exact wording of each sender's emails still has to be checked
+ * against real receipts; until then the patterns are deliberately loose.
+ */
+object ReceiptParsers {
+    private val amountBefore = Regex("""(?i)\b(QAR|QR\.?|USD|US\$|AED|LKR|Rs\.?)\s?([\d,]+(?:\.\d{1,2})?)""")
+    private val amountAfter = Regex("""(?i)([\d,]+(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR)\b""")
+    private val card = Regex("""(?i)(?:ending(?:\s+with|\s+in)?|card\s+no\.?|x{2,}|\*{2,}|•{2,})\s*(\d{4})\b""")
+    private val atMerchant = Regex("""(?i)\bat\s+([A-Za-z0-9][A-Za-z0-9 &'.*\-/]{1,40}?)(?=\s+on\b|\s+for\b|\s*[.,;]|\s*\n|$)""")
+    private val totalLine = Regex("""(?im)^\s*(?:total|amount charged|grand total|you paid|total paid)\b[^\n\d]{0,20}?(.+)$""")
+    private val receiptWords = Regex("""(?i)\b(receipt|invoice|payment|paid|order|purchase|subscription|renew|charged|transaction|card was used)\b""")
+
+    /** First amount and currency in the text. */
+    fun findAmount(text: String): Pair<Double, String>? {
+        val before = amountBefore.find(text)
+        val after = amountAfter.find(text)
+        val pick = listOfNotNull(before, after).minByOrNull { it.range.first } ?: return null
+        val (num, cur) = if (pick == before) pick.groupValues[2] to pick.groupValues[1] else pick.groupValues[1] to pick.groupValues[2]
+        val amount = num.replace(",", "").toDoubleOrNull() ?: return null
+        val currency = Currency.normalize(cur) ?: return null
+        return if (amount > 0) amount to currency else null
+    }
+
+    /** Amount on a "Total" line if there is one, else the first amount. */
+    fun findTotal(text: String): Pair<Double, String>? =
+        totalLine.findAll(text).mapNotNull { findAmount(it.groupValues[1]) }.lastOrNull() ?: findAmount(text)
+
+    fun findCard(text: String): String? = card.find(text)?.groupValues?.get(1)
+
+    private fun from(email: EmailIn, vararg domains: String) =
+        domains.any { email.from.lowercase().contains(it) }
+
+    private val cbq = object : ReceiptReader {
+        override fun canRead(email: EmailIn) = from(email, "cbq.qa", "cbq.com")
+        override fun read(email: EmailIn): ParsedReceipt? {
+            val (amount, cur) = findAmount(email.text) ?: return null
+            val withdrawal = Regex("(?i)\\b(atm|cash withdrawal|withdrawn)\\b").containsMatchIn(email.text)
+            val merchant = if (withdrawal) "ATM withdrawal" else atMerchant.find(email.text)?.groupValues?.get(1)?.let(::tidy) ?: "Card payment"
+            return ParsedReceipt(
+                merchant = merchant, amount = amount, currency = cur,
+                category = if (withdrawal) Category.Other else Category.Other,
+                cardLast4 = findCard(email.text), isWithdrawal = withdrawal,
+                confident = withdrawal || merchant != "Card payment",
+            )
+        }
+    }
+
+    private fun simple(merchant: String, category: Category, vararg domains: String) = object : ReceiptReader {
+        override fun canRead(email: EmailIn) = from(email, *domains)
+        override fun read(email: EmailIn): ParsedReceipt? {
+            val (amount, cur) = findTotal(email.text) ?: return null
+            return ParsedReceipt(merchant, amount, cur, category, findCard(email.text))
+        }
+    }
+
+    private val googlePlay = object : ReceiptReader {
+        override fun canRead(email: EmailIn) = from(email, "googleplay-noreply@google.com", "payments-noreply@google.com")
+        override fun read(email: EmailIn): ParsedReceipt? {
+            val (amount, cur) = findTotal(email.text) ?: return null
+            val item = Regex("""(?im)^\s*(?:item|product|subscription)\s*[:\-]?\s*(.{2,60})$""").find(email.text)?.groupValues?.get(1)
+            val name = item?.let(::tidy)?.substringBefore(" (")?.takeIf { it.isNotBlank() } ?: "Google Play"
+            return ParsedReceipt(name, amount, cur, Category.Subscriptions, findCard(email.text))
+        }
+    }
+
+    val readers: List<ReceiptReader> = listOf(
+        cbq,
+        simple("Uber", Category.Transport, "uber.com"),
+        simple("Careem", Category.Transport, "careem.com"),
+        simple("Talabat", Category.Food, "talabat.com"),
+        simple("Snoonu", Category.Food, "snoonu.com"),
+        googlePlay,
+        simple("Ooredoo", Category.Bills, "ooredoo.qa"),
+    )
+
+    /**
+     * Reads one email. Known senders use their reader; anything else that looks
+     * like a receipt is read loosely and marked not confident, for DeepSeek or you to check.
+     */
+    fun parse(email: EmailIn): ParsedReceipt? {
+        readers.firstOrNull { it.canRead(email) }?.let { return it.read(email) }
+        if (!receiptWords.containsMatchIn(email.subject + "\n" + email.text)) return null
+        val (amount, cur) = findTotal(email.text) ?: return null
+        return ParsedReceipt(
+            merchant = senderName(email.from),
+            amount = amount, currency = cur, category = Category.Other,
+            cardLast4 = findCard(email.text), confident = false,
+        )
+    }
+
+    fun senderName(from: String): String {
+        val name = from.substringBefore("<").trim().trim('"')
+        if (name.isNotBlank() && !name.contains("@")) return name
+        val domain = from.substringAfter("@").substringBefore(">").substringBefore(".")
+        return domain.replaceFirstChar { it.uppercase() }.ifBlank { "Unknown" }
+    }
+
+    private fun tidy(s: String): String = s.trim().trimEnd('.', ',', '*').split(Regex("\\s+"))
+        .joinToString(" ") { w -> if (w.length > 3 && w == w.uppercase()) w.lowercase().replaceFirstChar { it.uppercase() } else w }
+}

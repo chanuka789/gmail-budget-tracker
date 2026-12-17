@@ -58,7 +58,12 @@ import com.chanuka.tally.domain.formatQar
 import com.chanuka.tally.domain.monthlyTotals
 import com.chanuka.tally.domain.summarize
 import com.chanuka.tally.domain.summarizeYear
+import com.chanuka.tally.data.GmailState
 import com.chanuka.tally.ui.BottomBarSpace
+import com.chanuka.tally.ui.LocalTally
+import com.chanuka.tally.ui.TallyState
+import com.chanuka.tally.ui.components.BannerKind
+import com.chanuka.tally.ui.components.TallyBanner
 import com.chanuka.tally.ui.LocalSnackbar
 import com.chanuka.tally.ui.components.AnimatedAmount
 import com.chanuka.tally.ui.components.MerchantLogo
@@ -90,14 +95,15 @@ private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
 fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit) {
     val today = SampleData.today
     val current = YearMonth.from(today)
-    val all = SampleData.purchases
-    val summary = remember(period) {
+    val tally = LocalTally.current
+    val all = tally.purchases
+    val summary = remember(period, all) {
         if (period.wholeYear) summarizeYear(all, period.month.year) else summarize(all, period.month)
     }
-    val change = remember(period) { if (period.wholeYear) null else changeForMonth(all, period.month, today) }
+    val change = remember(period, all) { if (period.wholeYear) null else changeForMonth(all, period.month, today) }
     val budgets = remember(summary) { budgetUse(summary, SampleData.budgets) }
-    val yearBars = remember(period.month.year) { monthlyTotals(all, period.month.year) }
-    val recent = remember(period) {
+    val yearBars = remember(period.month.year, all) { monthlyTotals(all, period.month.year) }
+    val recent = remember(period, all) {
         all.filter { if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month }.take(5)
     }
     val snackbar = LocalSnackbar.current
@@ -134,6 +140,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     ) { Icon(Icons.Outlined.AccountBalance, "Accounts", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp)) }
                 }
             }
+            item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) } }
             item { Box(Modifier.enterOnce(1)) { PeriodSelector(period, current, onPeriod) } }
             item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).enterOnce(2), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,14 +241,6 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                         }
                     }
                 }
-                item {
-                    Text(
-                        "Sample data for now. Your real receipts appear once Gmail is connected.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    )
-                }
             }
         }
 
@@ -257,6 +256,29 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
         ) {
             Icon(Icons.Filled.Add, "Add cash spend", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
         }
+    }
+}
+
+@Composable
+private fun GmailBanner(tally: TallyState) {
+    when (val g = tally.gmail) {
+        is GmailState.NotConnected -> TallyBanner(
+            "Showing sample data",
+            "Connect Gmail to see your real receipts. Tally only reads them.",
+            BannerKind.Info, action = "Connect Gmail", onAction = tally.connectGmail,
+        )
+        is GmailState.Checking -> TallyBanner("Checking your receipts", "This can take a minute the first time.", BannerKind.Info)
+        is GmailState.NeedsSignIn -> TallyBanner(
+            "Sign in to Gmail again",
+            "New receipts can't be read until you do.",
+            BannerKind.Error, action = "Sign in", onAction = tally.connectGmail,
+        )
+        is GmailState.Error -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Try again", onAction = tally.checkNow)
+        is GmailState.Connected -> if (tally.isSample) TallyBanner(
+            "No receipts found yet",
+            "Gmail is connected. Sample data shows until receipts are found.",
+            BannerKind.Success, action = "Check now", onAction = tally.checkNow,
+        )
     }
 }
 

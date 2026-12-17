@@ -24,7 +24,10 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
+      # Artifact storage is shared across the whole GitHub account. If it is full,
+      # the build still counts as passing; get the APK from a Release instead.
       - name: Upload debug APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: tally-debug-apk

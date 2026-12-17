@@ -42,7 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.chanuka.tally.data.GmailState
 import com.chanuka.tally.ui.BottomBarSpace
+import com.chanuka.tally.ui.LocalTally
 import com.chanuka.tally.ui.LocalSnackbar
 import com.chanuka.tally.ui.components.ScreenTitle
 import com.chanuka.tally.ui.components.Tally
@@ -56,6 +58,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(onDesignPreview: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val tally = LocalTally.current
     val later: () -> Unit = { scope.launch { snackbar.showSnackbar("This setting arrives in a later step") } }
 
     var smartMatch by remember { mutableStateOf(true) }
@@ -75,7 +78,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item { ScreenTitle("Settings", modifier = Modifier.enterOnce(0)) }
         item {
             Group("Connections", 1) {
-                Row(Icons.Outlined.Mail, "Gmail", "Not connected yet", onClick = later)
+                Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
                 Row(Icons.Outlined.Key, "DeepSeek key", "Stored encrypted on this phone", onClick = later)
                 Row(Icons.Outlined.NotificationsNone, "Read payment notifications", "Google Wallet and CBQ only", checked = notifReading) { notifReading = it }
             }
@@ -120,6 +123,17 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             )
         }
     }
+}
+
+private fun gmailText(g: GmailState): String = when (g) {
+    is GmailState.NotConnected -> "Not connected · tap to connect"
+    is GmailState.Checking -> "Checking now…"
+    is GmailState.NeedsSignIn -> "Sign in again · tap to fix"
+    is GmailState.Error -> "Couldn't check · tap to retry"
+    is GmailState.Connected -> g.lastSyncMillis?.let {
+        "Connected · checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) + " · tap to check"
+    } ?: "Connected"
 }
 
 private class GroupScope { val rows = mutableListOf<@Composable () -> Unit>() }

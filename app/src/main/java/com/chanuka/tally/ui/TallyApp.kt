@@ -40,7 +40,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.chanuka.tally.data.TallyRepository
+import com.chanuka.tally.data.auth.GoogleAuth
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,9 +112,40 @@ fun TallyApp() {
     val current = YearMonth.from(SampleData.today)
     var period by rememberSaveable(stateSaver = PeriodSaver) { mutableStateOf(Period(current)) }
     val showBar = Tab.entries.any { it.route == route }
+
+    // Real receipts from Gmail once connected; sample data until then.
+    val context = LocalContext.current
+    val repo = remember { TallyRepository.get(context) }
+    val stored by repo.purchases.collectAsState(initial = emptyList())
+    val gmail by repo.gmail.collectAsState()
+    val scope = rememberCoroutineScope()
+    val approval = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        when (val r = GoogleAuth.fromIntent(context, res.data)) {
+            is GoogleAuth.Result.Token -> scope.launch { repo.sync(r.accessToken) }
+            is GoogleAuth.Result.Failed -> scope.launch { snackbar.showSnackbar(r.message) }
+            is GoogleAuth.Result.NeedsApproval -> Unit
+        }
+    }
+    val connect: () -> Unit = {
+        scope.launch {
+            when (val r = GoogleAuth.authorize(context)) {
+                is GoogleAuth.Result.Token -> repo.sync(r.accessToken)
+                is GoogleAuth.Result.NeedsApproval -> approval.launch(IntentSenderRequest.Builder(r.intent.intentSender).build())
+                is GoogleAuth.Result.Failed -> snackbar.showSnackbar(r.message)
+            }
+        }
+    }
+    LaunchedEffect(Unit) { if (repo.isConnected()) repo.sync() }
+    val tally = TallyState(
+        purchases = if (stored.isEmpty()) SampleData.purchases else stored,
+        isSample = stored.isEmpty(),
+        gmail = gmail,
+        connectGmail = connect,
+        checkNow = { if (repo.isConnected()) scope.launch { repo.sync() } else connect() },
+    )
     val haze = remember { HazeState() }
 
-    CompositionLocalProvider(LocalSnackbar provides snackbar) {
+    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalTally provides tally) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
           Box(Modifier.fillMaxSize().hazeSource(haze)) {
             GlassBackground()

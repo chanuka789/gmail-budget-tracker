@@ -103,7 +103,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                             Text(a.name, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 if (a.kind == AccountKind.Cash) "ATM cash in, cash spends out"
-                                else "Since ${a.openingDate.format(dateFormat)}" + (a.cardLast4?.let { " · card •••• $it" } ?: ""),
+                                else "Since ${a.openingDate.format(dateFormat)}" + (a.cardLast4?.let { " · •••• $it" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

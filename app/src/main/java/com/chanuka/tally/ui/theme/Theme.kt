@@ -69,11 +69,10 @@ fun TallyTheme(
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalGlass provides if (darkTheme) DarkGlass else LightGlass) {
-        MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
-            typography = TallyTypography,
-            shapes = TallyShapes,
-            content = content,
-        )
+        val colors = if (darkTheme) DarkColors else LightColors
+        MaterialTheme(colorScheme = colors, typography = TallyTypography, shapes = TallyShapes) {
+            // Text with no colour of its own follows the theme, so it stays readable in dark mode.
+            CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.onBackground, content = content)
+        }
     }
 }

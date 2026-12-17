@@ -8,7 +8,7 @@ class TallyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.createChannels(this)
-        DailyWorker.schedule(this)
+        runCatching { DailyWorker.schedule(this) }
         AppHooks.install(this)
     }
 }

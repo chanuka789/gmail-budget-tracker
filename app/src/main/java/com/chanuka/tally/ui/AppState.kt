@@ -16,7 +16,15 @@ import java.time.LocalDate
 
 /** What every screen needs. Only your own data: empty until Gmail or you add something. */
 data class TallyState(
+    /** Spending of the side the app shows (personal or company). */
     val purchases: List<Purchase> = emptyList(),
+    /** Every row of both sides, spending and money in or sent: account balances need them all. */
+    val allPurchases: List<Purchase> = purchases,
+    /** Money received and transfers of the side the app shows. */
+    val moves: List<Purchase> = emptyList(),
+    val book: com.chanuka.tally.domain.Book = com.chanuka.tally.domain.Book.Personal,
+    val company: com.chanuka.tally.data.TallyRepository.CompanyInfo = com.chanuka.tally.data.TallyRepository.CompanyInfo("", "QAR", "", emptySet()),
+    val bills: List<com.chanuka.tally.domain.Bill> = emptyList(),
     /** Only true in design tests. The app always shows your own data. */
     val isSample: Boolean = false,
     val gmail: GmailState = GmailState.NotConnected,
@@ -37,13 +45,19 @@ data class TallyState(
     val checkNow: () -> Unit = {},
     /** Null in previews and screenshot tests, where buttons do nothing. */
     val repo: TallyRepository? = null,
+    val incomesAll: List<Income>? = null,
 ) {
     val today: LocalDate get() = LocalDate.now()
     val unsure: List<Purchase> by lazy { if (isSample) emptyList() else purchases.filter { it.needsCheck } }
 
     private val balances = HashMap<Account, Double>()
     /** Worked out once per account for this state, not on every redraw. */
-    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, purchases, incomes, rates, today) } }
+    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, allPurchases, allIncomes, rates, today) } }
+    /** Incomes of both sides, for balances. */
+    val allIncomes: List<Income> get() = incomesAll ?: incomes
+    val isCompany: Boolean get() = book == com.chanuka.tally.domain.Book.Company
+    /** Money received or sent that Tally needs you to say what it is. */
+    val movesToCheck: List<Purchase> by lazy { moves.filter { it.needsCheck } }
     fun inQar(amount: Double, currency: String): Double = com.chanuka.tally.domain.Currency.toQar(amount, currency, rates)
 
     /** Everything you have: accounts plus deposits, in QAR. */

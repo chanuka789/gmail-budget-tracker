@@ -1,5 +1,7 @@
 package com.chanuka.tally.data.sync
 
+import com.chanuka.tally.domain.parse.Direction
+
 import com.chanuka.tally.data.ai.Assistant
 import com.chanuka.tally.data.ai.BadKeyException
 import com.chanuka.tally.data.db.PurchaseEntity
@@ -127,8 +129,13 @@ class GmailSync(
             }
             val found = r ?: return@forEachIndexed
             val at = Instant.ofEpochMilli(email.receivedAtMillis).atZone(zone)
-            val category = rules[merchantKey(found.merchant)] ?: found.category
-            items += PurchaseEntity(
+            val kind = when (found.direction) {
+                Direction.Received -> "in"
+                Direction.Sent -> "out"
+                Direction.Spent -> "spend"
+            }
+            val category = if (kind == "spend") rules[merchantKey(found.merchant)] ?: found.category else Category.Other
+            val row = PurchaseEntity(
                 sourceKey = "gmail:$id",
                 merchant = found.merchant,
                 category = category.name,
@@ -143,8 +150,17 @@ class GmailSync(
                 cardLast4 = found.cardLast4,
                 isWithdrawal = found.isWithdrawal,
                 needsCheck = !found.confident,
-                domain = domain ?: ReceiptParsers.merchantSite(email.from, found.merchant),
+                domain = if (kind == "spend") domain ?: ReceiptParsers.merchantSite(email.from, found.merchant) else null,
+                kind = kind,
             )
+            items += row
+            // A transfer's bank charge is spending of its own, so it shows in your spending as a bank fee.
+            found.fee?.takeIf { it > 0 && kind == "out" }?.let { fee ->
+                items += row.copy(
+                    sourceKey = "gmail:$id:fee", merchant = "Transfer charge", category = Category.Fees.name,
+                    amount = fee, amountQar = Currency.toQar(fee, found.currency, rates), kind = "spend", needsCheck = false,
+                )
+            }
         }
         flush()
         progress(todo.size, todo.size)
@@ -152,8 +168,8 @@ class GmailSync(
     }
 
     companion object {
-        private const val SENDERS = "cbq.qa OR uber.com OR careem.com OR talabat.com OR snoonu.com OR google.com OR ooredoo.qa"
-        private const val WORDS = "receipt OR invoice OR payment OR order OR subscription OR charged OR \"card was used\""
+        private const val SENDERS = "cbq.qa OR cbq.com OR combank.lk OR combank.net OR nationstrust.com OR ntb.lk OR uber.com OR careem.com OR talabat.com OR snoonu.com OR google.com OR ooredoo.qa"
+        private const val WORDS = "receipt OR invoice OR payment OR order OR subscription OR charged OR \"card was used\" OR credited OR salary OR transfer OR remittance"
 
         /**
          * The first run looks back 2 days (older emails only through Scan older emails). Later runs look back 3 days before the

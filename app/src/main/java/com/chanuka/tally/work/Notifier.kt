@@ -25,6 +25,8 @@ object Notifier {
         Deposit("deposits", "Deposit maturity", true),
         Summary("summary", "Monthly summary", false),
         Problem("problems", "Needs your attention", true),
+        Bill("bills", "Bills due", true),
+        Week("week", "Weekly summary", false),
     }
 
     private const val CRAIL = 0xFFC05F3B.toInt()
@@ -46,6 +48,8 @@ object Notifier {
         Kind.Deposit -> p.notifyDeposits
         Kind.Summary -> p.notifySummary
         Kind.Problem -> true
+        Kind.Bill -> p.notifyRenewals
+        Kind.Week -> p.notifySummary
     }
 
     /** True between the quiet hours set in Settings (10 PM to 7 AM by default). */
@@ -62,7 +66,8 @@ object Notifier {
         createChannels(context)
         val open = PendingIntent.getActivity(
             context, kind.ordinal,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .apply { if (kind == Kind.Week) putExtra(MainActivity.OPEN, "chat") },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, kind.channel)

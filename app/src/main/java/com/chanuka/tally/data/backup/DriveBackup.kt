@@ -48,6 +48,7 @@ data class BackupData(
     val incomes: List<IncomeEntity>,
     val subscriptions: List<SubscriptionEntity>,
     val summaries: List<SummaryEntity>,
+    val bills: List<com.chanuka.tally.data.db.BillEntity> = emptyList(),
 )
 
 /** Turns backup data into bytes only your backup phrase can open (AES-256-GCM, key from PBKDF2). */
@@ -96,7 +97,7 @@ object DriveBackup {
         val db = TallyDatabase.get(context); val m = db.money()
         return BackupData(
             purchases = db.purchases().all(), rules = m.allRules(), budgets = m.budgets(), accounts = m.accounts(),
-            deposits = m.deposits(), incomes = m.incomes(), subscriptions = m.subscriptions(), summaries = m.summaries(),
+            deposits = m.deposits(), incomes = m.incomes(), subscriptions = m.subscriptions(), summaries = m.summaries(), bills = m.bills(),
         )
     }
 
@@ -142,7 +143,7 @@ object DriveBackup {
                 db.clearAllTables()
                 db.purchases().insertAll(data.purchases)
                 m.putRules(data.rules); m.putBudgets(data.budgets); m.putAccounts(data.accounts); m.putDeposits(data.deposits)
-                m.putIncomes(data.incomes); m.putSubscriptions(data.subscriptions); m.putSummaries(data.summaries)
+                m.putIncomes(data.incomes); m.putSubscriptions(data.subscriptions); m.putSummaries(data.summaries); m.putBills(data.bills)
             }
             SecretBox(context).put(SecretBox.BACKUP_PHRASE, phrase)
             null

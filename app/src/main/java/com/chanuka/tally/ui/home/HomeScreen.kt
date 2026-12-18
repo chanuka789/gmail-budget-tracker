@@ -103,7 +103,7 @@ import kotlin.math.abs
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
-fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit) {
+fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit, onOpen: (String) -> Unit = {}) {
     val today = LocalDate.now()
     val current = YearMonth.from(today)
     val tally = LocalTally.current
@@ -124,12 +124,13 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
 
     // Swipe left or right anywhere on Home to change month (or year).
     var drag by remember { mutableFloatStateOf(0f) }
+    val view = androidx.compose.ui.platform.LocalView.current
     val swipe = Modifier.pointerInput(period) {
         detectHorizontalDragGestures(
             onDragStart = { drag = 0f },
             onDragEnd = {
-                if (drag > 120f) onPeriod(period.previous())
-                else if (drag < -120f && period.hasNext(current)) onPeriod(period.next())
+                if (drag > 120f) { com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.Tick); onPeriod(period.previous()) }
+                else if (drag < -120f && period.hasNext(current)) { com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.Tick); onPeriod(period.next()) }
                 drag = 0f
             },
         ) { _, amount -> drag += amount }
@@ -150,7 +151,22 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     CircleButton(Lucide.Landmark, "Accounts", onAccounts)
                 }
             }
+            item {
+                com.chanuka.tally.ui.components.BookSwitch(
+                    tally.book, tally.company.shownName, { b -> tally.repo?.setBook(b) },
+                    Modifier.enterOnce(1).padding(bottom = 2.dp),
+                )
+            }
             item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
+            if (tally.movesToCheck.isNotEmpty()) {
+                item {
+                    TallyBanner(
+                        "${tally.movesToCheck.size} money ${if (tally.movesToCheck.size == 1) "move" else "moves"} to check",
+                        "Tally found money received or sent and isn't sure what it is. Your answer keeps balances right.",
+                        BannerKind.Warning, action = "Check", onAction = onAccounts,
+                    )
+                }
+            }
             if (tally.unsure.isNotEmpty()) {
                 item {
                     TallyBanner(
@@ -241,11 +257,13 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 if (!period.wholeYear) {
                     item { BudgetsCard(budgets, Modifier.enterOnce(5)) { sheet = "budgets" } }
                     item { MonthCompareCard(all, period.month, Modifier.enterOnce(5)) }
-                    item { SavingsGoalCard(Modifier.enterOnce(6)) { sheet = "goal" } }
+                    item { HeatmapCard(all, period.month, Modifier.enterOnce(6), onDay = onSeeAll) }
+                    if (!tally.isCompany) item { SavingsGoalCard(Modifier.enterOnce(6)) { sheet = "goal" } }
                 }
                 if (!period.wholeYear && period.month.isBefore(current)) {
                     item { MonthlySummaryCard(period.month, Modifier.enterOnce(6)) }
                 }
+                item { InsightLinks(onYear = { onOpen("year") }, onPlaces = { onOpen("places") }, modifier = Modifier.enterOnce(7)) }
                 item {
                     Column(Modifier.enterOnce(7)) {
                         com.chanuka.tally.ui.components.SectionHeader("Latest payments", action = "See all", onAction = onSeeAll)

@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chanuka.tally.domain.Account
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.chanuka.tally.domain.AccountKind
 import com.chanuka.tally.domain.Deposit
 import com.chanuka.tally.domain.Income
@@ -80,8 +82,12 @@ fun AccountsScreen(onBack: () -> Unit) {
         item {
             ScreenTitle(
                 "Accounts", modifier = Modifier.enterOnce(0),
+                eyebrow = if (tally.isCompany) tally.company.shownName else null,
                 leading = { CircleButton(Lucide.ArrowLeft, "Back", onBack) },
-            ) { CircleButton(Lucide.Plus, "Add a bank account", { sheet = "account" }) }
+            ) {
+                com.chanuka.tally.ui.components.SideChip()
+                CircleButton(Lucide.Plus, "Add a bank account", { sheet = "account" })
+            }
         }
         item {
             HeroCard(Modifier.enterOnce(1)) {
@@ -124,6 +130,12 @@ fun AccountsScreen(onBack: () -> Unit) {
                     leading = { IconTile(Lucide.Plus) }, chevron = true, onClick = { sheet = "account" })
             }
         }
+        if (tally.movesToCheck.isNotEmpty()) {
+            item { SectionHeader("To check", Modifier.enterOnce(3)) }
+            items(tally.movesToCheck.size, key = { "check" + tally.movesToCheck[it].id }) { i ->
+                MoveToCheck(tally.movesToCheck[i], Modifier.enterOnce(3))
+            }
+        }
         item { SectionHeader("Salary & income", Modifier.enterOnce(4), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "income" }) }
         item {
             ListCard(Modifier.enterOnce(5)) {
@@ -142,8 +154,29 @@ fun AccountsScreen(onBack: () -> Unit) {
                     chevron = true, onClick = { sheet = "income" })
             }
         }
-        item { SectionHeader("Fixed deposits", Modifier.enterOnce(6), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "deposit" }) }
+        item { MoneyInCard(tally.moves.filter { !it.needsCheck }, accounts, Modifier.enterOnce(5)) }
+        item { SectionHeader("Bills", Modifier.enterOnce(6), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "bill" }) }
         item {
+            ListCard(Modifier.enterOnce(6)) {
+                tally.bills.forEachIndexed { i, b ->
+                    if (i > 0) ThinDivider()
+                    val days = ChronoUnit.DAYS.between(today, b.due)
+                    ListRow(
+                        b.name,
+                        subtitle = when { days < 0 -> "Was due ${b.due.format(dateFormat)}"; days == 0L -> "Due today"; days == 1L -> "Due tomorrow"; else -> "Due ${b.due.format(dateFormat)} · in $days days" } +
+                            if (b.repeat != "Once") " · ${b.repeat.lowercase()}" else "",
+                        subtitleColor = if (days <= b.remindDaysBefore) c.warnInk else null,
+                        leading = { IconTile(Lucide.ReceiptText) },
+                        value = amt(b.currency, b.amount),
+                        onClick = { sheet = b },
+                    )
+                }
+                if (tally.bills.isEmpty()) ListRow("Add a bill", subtitle = "Rent, electricity, a loan: get a reminder before it's due.", leading = { IconTile(Lucide.ReceiptText) },
+                    chevron = true, onClick = { sheet = "bill" })
+            }
+        }
+        if (!tally.isCompany) item { SectionHeader("Fixed deposits", Modifier.enterOnce(6), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "deposit" }) }
+        if (!tally.isCompany) item {
             ListCard(Modifier.enterOnce(7)) {
                 deposits.forEachIndexed { i, d ->
                     if (i > 0) ThinDivider()
@@ -174,6 +207,8 @@ fun AccountsScreen(onBack: () -> Unit) {
         is Account -> AccountSheet(s) { sheet = null }
         is Income -> IncomeSheet(s) { sheet = null }
         is Deposit -> DepositSheet(s) { sheet = null }
+        "bill" -> com.chanuka.tally.ui.sheets.BillSheet(null) { sheet = null }
+        is com.chanuka.tally.domain.Bill -> com.chanuka.tally.ui.sheets.BillSheet(s) { sheet = null }
     }
 }
 
@@ -183,4 +218,97 @@ private fun ordinal(n: Int) = "$n" + when {
     n % 10 == 2 -> "nd"
     n % 10 == 3 -> "rd"
     else -> "th"
+}
+
+/** Received or sent money Tally wasn't sure about, with the answers that settle it. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MoveToCheck(p: com.chanuka.tally.domain.Purchase, modifier: Modifier = Modifier) {
+    val tally = LocalTally.current
+    val c = LocalTallyColors.current
+    val scope = rememberCoroutineScope()
+    val snackbar = com.chanuka.tally.ui.LocalSnackbar.current
+    val repo = tally.repo
+    val incoming = p.kind == com.chanuka.tally.domain.MoveKind.In
+    val salary = remember(p, tally.incomes) { if (incoming) com.chanuka.tally.domain.Moves.bestIncome(p, tally.incomes, tally.rates)?.first else null }
+    fun answer(a: com.chanuka.tally.data.TallyRepository.MoveAnswer, inc: Income? = null, msg: String) {
+        scope.launch { repo?.answerMove(p, a, inc); snackbar.showSnackbar(msg) }
+    }
+    com.chanuka.tally.ui.components.TallyCard(modifier, padding = 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(if (incoming) Lucide.ArrowLeftRight else Lucide.ArrowUpRight)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (incoming) "Money received" else "Money sent", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                Text("${p.date.format(dateFormat)} · ${p.sender.ifBlank { p.merchant }}", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+            }
+            Text("${p.currency} ${exact(p.originalAmount)}", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            when {
+                salary != null -> "Is this your ${salary.name}? It's close to the amount and pay day you set up."
+                incoming -> "Tally found this money arriving but no transfer you sent for it. What is it?"
+                else -> "Tally found this money leaving but not where it arrived. What was it?"
+            },
+            style = MaterialTheme.typography.bodyMedium, color = c.soft,
+        )
+        Spacer(Modifier.height(12.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val M = com.chanuka.tally.data.TallyRepository.MoveAnswer
+            if (salary != null) com.chanuka.tally.ui.transactions.FilterChip("Yes, my ${salary.name}", false) { answer(M.IsSalary, salary, "Joined to your ${salary.name}, counted once") }
+            if (incoming) com.chanuka.tally.ui.transactions.FilterChip("From my other account", false) { answer(M.OwnTransfer, msg = "Marked as your own transfer") }
+            else com.chanuka.tally.ui.transactions.FilterChip("To my own account", false) { answer(M.OwnTransfer, msg = "Marked as your own transfer") }
+            if (incoming) com.chanuka.tally.ui.transactions.FilterChip("Other money in", false) { answer(M.OtherMoney, msg = "Kept as money received") }
+            else com.chanuka.tally.ui.transactions.FilterChip("It was a payment", false) { answer(M.WasPayment, msg = "Moved to your spending") }
+            com.chanuka.tally.ui.transactions.FilterChip("Not mine", false) { answer(M.NotMine, msg = "Removed") }
+        }
+    }
+}
+
+/** Money received and transfers between your own accounts, with the rate you got. */
+@Composable
+private fun MoneyInCard(moves: List<com.chanuka.tally.domain.Purchase>, accounts: List<Account>, modifier: Modifier = Modifier) {
+    val c = LocalTallyColors.current
+    if (moves.isEmpty()) return
+    val transfers = moves.filter { it.transferId != null }.groupBy { it.transferId }.values
+        .mapNotNull { g -> g.firstOrNull { it.kind == com.chanuka.tally.domain.MoveKind.Out }?.let { it to g.firstOrNull { x -> x.kind == com.chanuka.tally.domain.MoveKind.In } } }
+    val received = moves.filter { it.kind == com.chanuka.tally.domain.MoveKind.In && it.transferId == null }
+    val sentAlone = moves.filter { it.kind == com.chanuka.tally.domain.MoveKind.Out && it.transferId == null }
+    Column(modifier) {
+        SectionHeader("Money in & transfers")
+        Spacer(Modifier.height(8.dp))
+        ListCard {
+            var first = true
+            transfers.sortedByDescending { it.first.date }.take(6).forEach { (out, inn) ->
+                if (!first) ThinDivider(); first = false
+                ListRow(
+                    out.merchant,
+                    subtitle = buildString {
+                        append(out.date.format(dateFormat))
+                        if (inn != null) append(" · 1 ${out.currency} = ${"%.2f".format(inn.originalAmount / out.originalAmount)} ${inn.currency}")
+                    },
+                    leading = { IconTile(Lucide.ArrowLeftRight) },
+                    value = "${out.currency} ${exact(out.originalAmount)}",
+                    valueSub = inn?.let { "${it.currency} ${exact(it.originalAmount)} arrived" },
+                )
+            }
+            received.sortedByDescending { it.date }.take(6).forEach { p ->
+                if (!first) ThinDivider(); first = false
+                ListRow(
+                    p.merchant,
+                    subtitle = p.date.format(dateFormat) + (accounts.firstOrNull { it.id == p.accountId }?.name?.let { " · into $it" } ?: "") +
+                        if (p.incomeId != null) " · counted once" else "",
+                    subtitleColor = null,
+                    leading = { IconTile(Lucide.HandCoins) },
+                    value = "+${p.currency} ${exact(p.originalAmount)}",
+                )
+            }
+            sentAlone.sortedByDescending { it.date }.take(4).forEach { p ->
+                if (!first) ThinDivider(); first = false
+                ListRow(p.merchant, subtitle = p.date.format(dateFormat), leading = { IconTile(Lucide.ArrowUpRight) }, value = "−${p.currency} ${exact(p.originalAmount)}")
+            }
+        }
+        Text("Transfers to your own accounts and money received never count as spending.", style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+    }
 }

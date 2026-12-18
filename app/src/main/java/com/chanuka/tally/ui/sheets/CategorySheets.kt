@@ -44,7 +44,7 @@ import com.chanuka.tally.ui.theme.LocalTallyColors
 import com.chanuka.tally.ui.theme.Lucide
 import kotlinx.coroutines.launch
 
-/** Every category: the eight built-in ones, then yours, which you can rename, recolour or remove. */
+/** Every category: the built-in ones, then yours, which you can rename, recolour or remove. */
 @Composable
 fun CategoriesSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current

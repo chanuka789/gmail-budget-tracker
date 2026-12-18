@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -130,12 +132,25 @@ private class Attachment(val name: String, val preview: Bitmap?, val jpegs: List
 
 private data class QuickAsk(val label: String, val ask: String, val icon: ImageVector)
 
+/** On the company side the questions are about the company. */
+private val companyAsks = listOf(
+    QuickAsk("Company spending", "How much did the company spend this month, and on what?", Lucide.Building2),
+    QuickAsk("Compare with last month", "Compare the company's spending this month with last month.", Lucide.ArrowDownUp),
+    QuickAsk("Company subscriptions", "Which subscriptions is the company paying for, and are any forgotten?", Lucide.Repeat2),
+    QuickAsk("Top places", "Where does the company's money go most this year?", Lucide.MapPin),
+    QuickAsk("Bills coming up", "Which company bills are due soon?", Lucide.ReceiptText),
+    QuickAsk("Both sides", "Compare my personal and company spending this month.", Lucide.ChartPie),
+)
+
 private val quickAsks = listOf(
     QuickAsk("This month's spending", "How much did I spend this month, and on what?", Lucide.Wallet),
     QuickAsk("Compare with last month", "Compare this month with last month.", Lucide.ArrowDownUp),
     QuickAsk("Forgotten subscriptions", "Are there any subscriptions I may have forgotten about?", Lucide.Repeat2),
     QuickAsk("Budgets on track?", "Am I on track with my budgets this month?", Lucide.ChartPie),
     QuickAsk("Savings goal pace", "Am I on pace for my savings goal?", Lucide.PiggyBank),
+    QuickAsk("Can I afford it?", "Can I afford a QAR 500 purchase this month?", Lucide.HandCoins),
+    QuickAsk("Top places", "Where does my money go most this year?", Lucide.MapPin),
+    QuickAsk("Money from home", "Show the money I sent home and received this month, with the rates.", Lucide.ArrowLeftRight),
     QuickAsk("Check my email", "Check my email for new receipts.", Lucide.MailSearch),
 )
 
@@ -153,8 +168,12 @@ fun ChatScreen(onOpenSettings: () -> Unit, preview: List<ChatItem>? = null) {
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbar.current
     // Screen pictures in tests pass a made-up conversation; the app always shows the real one.
-    val items by (repo?.chat?.items ?: remember { kotlinx.coroutines.flow.MutableStateFlow(preview ?: emptyList()) }).collectAsState()
-    val busy by (repo?.chat?.busy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    // Each side has its own chat: changing side at the top changes the conversation too.
+    val engine = remember(repo, tally.book) { repo?.chatFor(tally.book) }
+    val items by (engine?.items ?: remember { kotlinx.coroutines.flow.MutableStateFlow(preview ?: emptyList()) }).collectAsState()
+    val busy by (engine?.busy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val week by (remember(repo) { repo?.latestWeek() } ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState(null)
+    var linkSheet by remember { mutableStateOf<com.chanuka.tally.data.chat.AmountLink?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<Attachment>() }
     var attachMenu by remember { mutableStateOf(false) }
@@ -209,10 +228,19 @@ fun ChatScreen(onOpenSettings: () -> Unit, preview: List<ChatItem>? = null) {
     LaunchedEffect(items.size, busy) { if (items.isNotEmpty()) list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
 
     val keyboard = WindowInsets.isImeVisible
+    // When the keyboard opens, the list gets shorter: keep the newest message just above the box you type in,
+    // following the keyboard as it slides up, so nothing stays hidden behind it.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(imeBottom) {
+        val n = list.layoutInfo.totalItemsCount
+        if (n > 0 && keyboard) list.scrollToItem(n - 1, scrollOffset = Int.MAX_VALUE / 2)
+    }
     Box(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth).align(Alignment.TopCenter)) {
-            ScreenTitle("Chat", eyebrow = "Ask about your money", modifier = Modifier.padding(start = Tally.ScreenPadding, end = Tally.ScreenPadding, top = 23.dp)) {
-                if (items.isNotEmpty()) CircleButton(Lucide.RotateCcw, "Start a new chat", { repo?.chat?.clear() })
+            ScreenTitle("Chat", eyebrow = if (tally.isCompany) "Ask about ${tally.company.shownName}" else "Ask about your money", modifier = Modifier.padding(start = Tally.ScreenPadding, end = Tally.ScreenPadding, top = 23.dp)) {
+                com.chanuka.tally.ui.components.SideChip()
+                if (items.isNotEmpty()) CircleButton(Lucide.RotateCcw, "Start a new chat", { engine?.clear() })
             }
             LazyColumn(
                 state = list,
@@ -220,15 +248,18 @@ fun ChatScreen(onOpenSettings: () -> Unit, preview: List<ChatItem>? = null) {
                 contentPadding = PaddingValues(start = Tally.ScreenPadding, end = Tally.ScreenPadding, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                week?.let { w -> item(key = "week") { Box(Modifier.animateItem()) { WeekCard(w) } } }
                 if (items.isEmpty()) {
                     item(key = "welcome") { Welcome(hasKey, onOpenSettings) { send(it) } }
                 }
                 items(items, key = { it.id }) { item ->
                     Box(Modifier.animateItem(fadeInSpec = tween(320), placementSpec = spring(stiffness = 500f))) {
-                        Appear { ChatRow(item, onAnswer = { id, yes -> repo?.chat?.answer(id, yes) }, onRetry = { repo?.chatRetry() }, onSettings = onOpenSettings) }
+                        Appear { ChatRow(item, onAnswer = { id, yes -> engine?.answer(id, yes) }, onRetry = { repo?.chatRetry() }, onSettings = onOpenSettings, onLink = { linkSheet = it }) }
                     }
                 }
-                if (busy) item(key = "typing") { Box(Modifier.animateItem()) { Typing() } }
+                // The dots only fade in; they never slide, and they leave at once when the answer comes,
+                // so they can't drift behind the new message.
+                if (busy) item(key = "typing") { Box(Modifier.zIndex(1f).animateItem(fadeInSpec = tween(220), placementSpec = null, fadeOutSpec = null)) { Typing() } }
             }
             Composer(
                 text = text, onText = { text = it }, attachments = attachments, reading = reading, busy = busy, enabled = hasKey,
@@ -238,6 +269,7 @@ fun ChatScreen(onOpenSettings: () -> Unit, preview: List<ChatItem>? = null) {
             )
         }
     }
+    linkSheet?.let { l -> LinkedPaymentsSheet(l) { linkSheet = null } }
     if (attachMenu) TallySheet(
         onDismiss = { attachMenu = false }, title = "Add a receipt",
         subtitle = "DeepSeek reads it, and Tally shows the payment for your OK before adding it.",
@@ -274,7 +306,8 @@ private fun Welcome(hasKey: Boolean, onSettings: () -> Unit, onAsk: (String) -> 
         Text("What would you like to know?", style = MaterialTheme.typography.headlineMedium, color = c.ink, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (hasKey) "Ask about your spending, add a payment or send a receipt. Tally checks with you before changing anything."
+            if (hasKey && tally.isCompany) "Ask about ${tally.company.shownName}'s spending, add a company payment or send a receipt. Tally checks with you before changing anything."
+            else if (hasKey) "Ask about your spending, add a payment or send a receipt. Tap an amount in an answer to see its payments. Tally checks with you before changing anything."
             else "The chat uses your own DeepSeek key. Add it in Settings to start.",
             style = MaterialTheme.typography.bodyLarge, color = c.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp),
         )
@@ -302,7 +335,7 @@ private fun Welcome(hasKey: Boolean, onSettings: () -> Unit, onAsk: (String) -> 
             }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-            quickAsks.forEachIndexed { i, q ->
+            (if (tally.isCompany) companyAsks else quickAsks).forEachIndexed { i, q ->
                 QuickChip(q, Modifier.weight(1f).com_chanuka_enter(i)) { onAsk(q.ask) }
             }
         }
@@ -353,10 +386,10 @@ private fun Orb(size: androidx.compose.ui.unit.Dp = 74.dp) {
 }
 
 @Composable
-private fun ChatRow(item: ChatItem, onAnswer: (Long, Boolean) -> Unit, onRetry: () -> Unit, onSettings: () -> Unit) {
+private fun ChatRow(item: ChatItem, onAnswer: (Long, Boolean) -> Unit, onRetry: () -> Unit, onSettings: () -> Unit, onLink: (com.chanuka.tally.data.chat.AmountLink) -> Unit = {}) {
     when (item) {
         is ChatItem.You -> YouBubble(item)
-        is ChatItem.Answer -> AnswerBubble(item.text)
+        is ChatItem.Answer -> AnswerBubble(item.text, item.links, onLink)
         is ChatItem.Chart -> Row { Spacer(Modifier.width(34.dp)); ChatChart(item.spec, Modifier.weight(1f)) }
         is ChatItem.Confirm -> Row { Spacer(Modifier.width(34.dp)); ConfirmCard(item, Modifier.weight(1f), onAnswer) }
         is ChatItem.Note -> NoteLine(item.text)
@@ -391,13 +424,14 @@ private fun YouBubble(m: ChatItem.You) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AnswerBubble(raw: String) {
+private fun AnswerBubble(raw: String, links: List<com.chanuka.tally.data.chat.AmountLink> = emptyList(), onLink: (com.chanuka.tally.data.chat.AmountLink) -> Unit = {}) {
     val c = LocalTallyColors.current
     val clipboard = LocalClipboardManager.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val blocks = remember(raw) { ChatText.parse(raw) }
     val plain = remember(raw) { ChatText.plainText(raw) }
+    val view = androidx.compose.ui.platform.LocalView.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 2.dp).size(26.dp).clip(CircleShape).background(Brush.linearGradient(listOf(c.emberLight, c.ember))), contentAlignment = Alignment.Center) {
             Icon(Lucide.Sparkles, null, tint = Color.White, modifier = Modifier.size(14.dp))
@@ -407,6 +441,7 @@ private fun AnswerBubble(raw: String) {
             Modifier.weight(1f, fill = false)
                 .glass(RoundedCornerShape(6.dp, 22.dp, 22.dp, 22.dp), elevation = 8.dp)
                 .combinedClickable(onClick = {}, onLongClick = {
+                    com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.LongPress)
                     clipboard.setText(AnnotatedString(plain)); scope.launch { snackbar.showSnackbar("Answer copied") }
                 })
                 .padding(horizontal = 15.dp, vertical = 11.dp)
@@ -415,11 +450,11 @@ private fun AnswerBubble(raw: String) {
         ) {
             blocks.forEach { b ->
                 when (b) {
-                    is ChatText.Block.Para -> Text(styled(b.spans, c.ink), style = MaterialTheme.typography.bodyLarge, color = c.ink)
+                    is ChatText.Block.Para -> Text(styled(b.spans, c.ink, links, c.accent, onLink), style = MaterialTheme.typography.bodyLarge, color = c.ink)
                     is ChatText.Block.Bullet -> Row {
                         if (b.number != null) Text("${b.number}.", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.accent, modifier = Modifier.width(20.dp))
                         else Box(Modifier.padding(top = 9.dp, end = 10.dp).size(6.dp).clip(CircleShape).background(c.accent))
-                        Text(styled(b.spans, c.ink), style = MaterialTheme.typography.bodyLarge, color = c.ink)
+                        Text(styled(b.spans, c.ink, links, c.accent, onLink), style = MaterialTheme.typography.bodyLarge, color = c.ink)
                     }
                 }
             }
@@ -427,13 +462,47 @@ private fun AnswerBubble(raw: String) {
     }
 }
 
-private fun styled(spans: List<ChatText.Span>, ink: Color) = buildAnnotatedString {
+/**
+ * The answer's text with **bold** kept, and each amount that stands for real payments underlined in the accent
+ * colour: tapping it opens those payments.
+ */
+private fun styled(
+    spans: List<ChatText.Span>, ink: Color,
+    links: List<com.chanuka.tally.data.chat.AmountLink> = emptyList(), accent: Color = ink,
+    onLink: (com.chanuka.tally.data.chat.AmountLink) -> Unit = {},
+) = buildAnnotatedString {
     spans.forEach { s -> if (s.bold) withStyle(SpanStyle(fontWeight = FontWeight(700), color = ink)) { append(s.text) } else append(s.text) }
+    val all = toString()
+    links.sortedByDescending { it.text.length }.forEach { l ->
+        var from = 0
+        while (true) {
+            val at = all.indexOf(l.text, from).takeIf { it >= 0 } ?: break
+            addLink(
+                androidx.compose.ui.text.LinkAnnotation.Clickable(
+                    "pay:" + l.text,
+                    androidx.compose.ui.text.TextLinkStyles(SpanStyle(color = accent, fontWeight = FontWeight(700), textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)),
+                ) { onLink(l) },
+                at, at + l.text.length,
+            )
+            from = at + l.text.length
+        }
+    }
 }
 
 @Composable
 private fun ConfirmCard(card: ChatItem.Confirm, modifier: Modifier, onAnswer: (Long, Boolean) -> Unit) {
     val c = LocalTallyColors.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    // A change that's done gives a firm tick; one that failed gives the phone's "no" buzz.
+    var lastState by remember { mutableStateOf(card.state) }
+    LaunchedEffect(card.state) {
+        if (card.state != lastState) when (card.state) {
+            ChatItem.Confirm.State.Done -> com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.Confirm)
+            ChatItem.Confirm.State.Failed -> com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.Reject)
+            else -> Unit
+        }
+        lastState = card.state
+    }
     val edge by animateColorAsState(
         when (card.state) {
             ChatItem.Confirm.State.Done -> c.goodInk.copy(alpha = 0.45f)
@@ -496,6 +565,8 @@ private fun NoteLine(text: String) {
 
 @Composable
 private fun ProblemCard(p: ChatItem.Problem, onRetry: () -> Unit, onSettings: () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(p.id) { com.chanuka.tally.ui.components.Haptics.play(view, com.chanuka.tally.ui.components.Haptics.Kind.Reject) }
     val c = LocalTallyColors.current
     Column(Modifier.fillMaxWidth().clip(Tally.CardShape).background(c.warnBg).padding(15.dp)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -640,4 +711,51 @@ private fun rotateIfNeeded(context: android.content.Context, uri: Uri, bmp: Bitm
     if (degrees == 0f) return bmp
     val m = android.graphics.Matrix().apply { postRotate(degrees) }
     return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+}
+
+/** The payments behind a number in an answer. */
+@Composable
+private fun LinkedPaymentsSheet(link: com.chanuka.tally.data.chat.AmountLink, onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val list = remember(link, tally.allPurchases) {
+        tally.allPurchases.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend && link.filter.matches(it) }
+            .sortedWith(compareByDescending<com.chanuka.tally.domain.Purchase> { it.date }.thenByDescending { it.time })
+    }
+    val f = link.filter
+    val what = listOfNotNull(f.category?.label, f.merchant).joinToString(" · ").ifBlank { if (f.ids != null) "Payment" else "All spending" }
+    TallySheet(onDismiss, title = link.text, subtitle = "$what · ${if (f.from == f.to) f.from.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) else "${f.from.format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))} to ${f.to.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))}"} · ${list.size} ${if (list.size == 1) "payment" else "payments"}") {
+        com.chanuka.tally.ui.components.ListCard {
+            list.take(60).forEachIndexed { i, p ->
+                if (i > 0) com.chanuka.tally.ui.components.ThinDivider()
+                com.chanuka.tally.ui.home.PurchaseRow(p, onClick = {})
+            }
+            if (list.isEmpty()) Text("Those payments aren't in Tally any more.", style = MaterialTheme.typography.bodyMedium, color = LocalTallyColors.current.soft, modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+/** The Sunday summary, at the top of the chat for the week after it's written. */
+@Composable
+private fun WeekCard(text: String) {
+    val c = LocalTallyColors.current
+    val blocks = remember(text) { ChatText.parse(text) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp).glass(Tally.CardShape, strong = true).border(1.dp, c.accent.copy(alpha = 0.25f), Tally.CardShape).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Brush.linearGradient(listOf(c.emberLight, c.ember))), contentAlignment = Alignment.Center) {
+                Icon(Lucide.CalendarDays, null, tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("Your week", style = MaterialTheme.typography.titleMedium, color = c.ink)
+        }
+        Spacer(Modifier.height(8.dp))
+        blocks.forEach { b ->
+            when (b) {
+                is ChatText.Block.Para -> Text(styled(b.spans, c.ink), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+                is ChatText.Block.Bullet -> Row(Modifier.padding(top = 4.dp)) {
+                    Box(Modifier.padding(top = 8.dp, end = 9.dp).size(5.dp).clip(CircleShape).background(c.accent))
+                    Text(styled(b.spans, c.ink), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.ink)
+                }
+            }
+        }
+    }
 }

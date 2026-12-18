@@ -15,6 +15,8 @@ data class Account(
     val openingBalance: Double,
     val openingDate: LocalDate,
     val cardLast4: String? = null,
+    /** A company bank account: its money and spending belong to the company side. */
+    val company: Boolean = false,
 )
 
 enum class InterestType(val label: String) { AtMaturity("Paid at maturity"), Monthly("Paid monthly"), Compound("Compounded monthly") }
@@ -39,6 +41,7 @@ data class Income(
     val accountId: Long?,
     val start: LocalDate,
     val repeatsMonthly: Boolean = true,
+    val company: Boolean = false,
 )
 
 object Money {
@@ -63,7 +66,7 @@ object Money {
     }
 
     /**
-     * Balance today: the opening balance, plus salary that landed here, minus what was spent from it.
+     * Balance today: the opening balance, plus salary and other money that landed here, minus what was spent or sent from it.
      * A bank account's spending is matched by account or by the card's last 4 digits.
      * The cash wallet gains every ATM withdrawal and loses each cash spend.
      */
@@ -78,14 +81,18 @@ object Money {
         val incomeIn = incomes.filter { it.accountId == account.id }
             .sumOf { i -> paydays(i, today).count { !it.isBefore(account.openingDate) } * convert(i.amount, i.currency, account.currency, rates) }
         val fromHere = since.filter { p ->
-            p.accountId == account.id ||
-                (p.accountId == null && account.kind == AccountKind.Bank && account.cardLast4 != null && p.cardLast4 == account.cardLast4)
+            p.kind != MoveKind.In && (p.accountId == account.id ||
+                (p.accountId == null && account.kind == AccountKind.Bank && account.cardLast4 != null && p.cardLast4 == account.cardLast4))
         }
-        val out = fromHere.sumOf { convert(it.amount, "QAR", account.currency, rates) }
+        // Sent and spent money leaves at its own amount when it was in this account's currency, else at today's rate.
+        fun inHere(p: Purchase) = if (p.currency == account.currency) p.originalAmount else convert(p.amount, "QAR", account.currency, rates)
+        val out = fromHere.sumOf(::inHere)
+        // Money received here, except what is a salary already counted from Accounts.
+        val received = since.filter { it.kind == MoveKind.In && it.accountId == account.id && it.incomeId == null }.sumOf(::inHere)
         val cashIn = if (account.kind == AccountKind.Cash) {
-            since.filter { it.isWithdrawal }.sumOf { convert(it.amount, "QAR", account.currency, rates) }
+            since.filter { it.isWithdrawal && it.kind == MoveKind.Spend }.sumOf { convert(it.amount, "QAR", account.currency, rates) }
         } else 0.0
-        return account.openingBalance + incomeIn + cashIn - out
+        return account.openingBalance + incomeIn + received + cashIn - out
     }
 
     /** Interest earned from start to [on] (capped at maturity), in the deposit's currency. */

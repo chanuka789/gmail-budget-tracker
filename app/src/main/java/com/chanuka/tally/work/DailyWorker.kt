@@ -25,7 +25,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         repo.refreshRatesIfOld()
         repo.afterNewPurchases()
         repo.newAlerts().forEach { a ->
-            val kind = when (a.kind) { "Budget" -> Notifier.Kind.Budget; "Renewal" -> Notifier.Kind.Renewal; else -> Notifier.Kind.Deposit }
+            val kind = when (a.kind) { "Budget" -> Notifier.Kind.Budget; "Renewal" -> Notifier.Kind.Renewal; "Bill" -> Notifier.Kind.Bill; else -> Notifier.Kind.Deposit }
             Notifier.show(applicationContext, kind, a.key.hashCode(), a.title, a.text, prefs)
         }
         if (LocalDate.now().dayOfMonth <= 3 && prefs.monthlySummary) {

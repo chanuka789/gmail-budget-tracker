@@ -38,11 +38,12 @@ import kotlinx.coroutines.flow.first
 import java.time.YearMonth
 
 /** What the widgets show: this month's total, top categories and the latest payments. */
-private data class WidgetData(val total: Double, val top: List<Triple<String, Double, Long>>, val recent: List<Purchase>, val month: String)
+private data class WidgetData(val total: Double, val top: List<Triple<String, Double, Long>>, val recent: List<Purchase>, val month: String, val today: Double)
 
 private suspend fun load(context: Context): WidgetData {
     val repo = TallyRepository.get(context)
-    val all = repo.purchases.first()
+    // The widgets show your own (personal) spending.
+    val all = repo.spendsOf(com.chanuka.tally.domain.Book.Personal)
     val month = YearMonth.now()
     val s = summarize(all, month)
     val budgets = repo.budgets.first()
@@ -51,6 +52,7 @@ private suspend fun load(context: Context): WidgetData {
         s.byCategory.take(3).map { Triple(it.category.label, it.amount / (budgets[it.category] ?: s.total.coerceAtLeast(1.0)), it.category.argb) },
         all.filter { !it.isWithdrawal }.take(3),
         month.month.name.lowercase().replaceFirstChar { it.uppercase() },
+        all.filter { it.date == java.time.LocalDate.now() && !it.isWithdrawal }.sumOf { it.amount },
     )
 }
 
@@ -73,6 +75,7 @@ private fun Shell(content: @Composable () -> Unit) {
 private fun Header(d: WidgetData) {
     Text("Total spent · ${d.month}", style = TextStyle(color = muted, fontSize = 12.sp))
     Text(formatQar(d.total), style = TextStyle(color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold))
+    Text(if (d.today > 0) "Today ${formatQar(d.today)}" else "Nothing spent today", style = TextStyle(color = crail, fontSize = 12.sp, fontWeight = FontWeight.Medium))
 }
 
 class SmallWidget : GlanceAppWidget() {

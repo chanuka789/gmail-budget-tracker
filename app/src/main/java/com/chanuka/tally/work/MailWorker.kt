@@ -21,6 +21,8 @@ import java.util.concurrent.TimeUnit
 class MailWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val repo = TallyRepository.get(applicationContext)
+        weekly(repo)
+        dueBills(repo)
         if (!repo.isConnected()) return Result.success()
         repo.sync()
         when (val g = repo.gmail.value) {
@@ -38,6 +40,22 @@ class MailWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // A scan that stopped part-way goes on; what it finds is saved as it goes, so a stop loses nothing.
         if (repo.resumeScan()) withTimeoutOrNull(8 * 60_000L) { repo.awaitScan() }
         return Result.success()
+    }
+
+    /** On Sunday evening, the week's summary: saved for the chat, and a notification that opens it. */
+    private suspend fun weekly(repo: TallyRepository) {
+        val now = java.time.LocalDateTime.now()
+        if (now.dayOfWeek != java.time.DayOfWeek.SUNDAY || now.hour < 18) return
+        if (!repo.markOnce("week:${now.toLocalDate()}")) return
+        val text = runCatching { repo.writeWeekSummary(now.toLocalDate()) }.getOrNull() ?: return
+        Notifier.show(applicationContext, Notifier.Kind.Week, 4, "Your week in money", text.lines().drop(1).joinToString(" ").replace("**", "").replace("- ", ""), repo.prefs.value)
+    }
+
+    /** Bills coming up are checked here too, so a reminder never waits for the twice-a-day check. */
+    private suspend fun dueBills(repo: TallyRepository) {
+        repo.newAlerts(onlyKind = "Bill").forEach { a ->
+            Notifier.show(applicationContext, Notifier.Kind.Bill, a.key.hashCode(), a.title, a.text, repo.prefs.value)
+        }
     }
 
     companion object {

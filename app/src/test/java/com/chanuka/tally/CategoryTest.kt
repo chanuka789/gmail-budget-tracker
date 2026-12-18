@@ -13,12 +13,12 @@ class CategoryTest {
 
     @Test fun yourOwnCategoriesComeAfterTheBuiltInOnes() {
         Category.setCustom(listOf(Triple("c1", "Gym", 0xFF4F8A8B)))
-        assertEquals(9, Category.entries.size)
+        assertEquals(Category.builtIn.size + 1, Category.entries.size)
         val gym = Category.find("gym")!!
         assertTrue(gym.custom)
         assertEquals("Gym", gym.label)
         assertEquals(gym, Category.valueOf("c1"))
-        assertEquals(8, gym.ordinal)
+        assertEquals(Category.builtIn.size, gym.ordinal)
         assertFalse(Category.Food.custom)
     }
 

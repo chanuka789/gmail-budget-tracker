@@ -21,7 +21,8 @@ sealed interface ChatItem {
     val id: Long
 
     data class You(override val id: Long, val text: String, val files: List<String> = emptyList()) : ChatItem
-    data class Answer(override val id: Long, val text: String) : ChatItem
+    /** [links]: amounts in the text that open the payments behind them. */
+    data class Answer(override val id: Long, val text: String, val links: List<AmountLink> = emptyList()) : ChatItem
     data class Chart(override val id: Long, val spec: ChartSpec) : ChatItem
     data class Confirm(override val id: Long, val title: String, val lines: List<Pair<String, String>>, val danger: Boolean, val state: State, val result: String? = null) : ChatItem {
         enum class State { Waiting, Working, Done, Cancelled, Failed }
@@ -42,6 +43,8 @@ class ChatEngine(
     private val maxRounds: Int = 8,
 ) {
     private val tools = ChatTools(data)
+    /** The side this chat is about. */
+    val book get() = data.book
     private val _items = MutableStateFlow<List<ChatItem>>(emptyList())
     val items: StateFlow<List<ChatItem>> = _items.asStateFlow()
     private val _busy = MutableStateFlow(false)
@@ -97,12 +100,15 @@ class ChatEngine(
             add(ChatItem.Problem(id(), "Add your DeepSeek key in Settings to use the chat.", canRetry = false)); return
         }
         _busy.value = true
+        // Amounts the tools gave in this turn; the answer's matching amounts open their payments.
+        val turnLinks = mutableListOf<AmountLink>()
+        tools.takeLinks()
         try {
             repeat(maxRounds) {
                 val turn = client.turn(messages(), tools.definitions)
                 history += turn.message
                 val words = turn.content?.trim().orEmpty()
-                if (words.isNotEmpty()) add(ChatItem.Answer(id(), words))
+                if (words.isNotEmpty()) add(ChatItem.Answer(id(), words, turnLinks.filter { words.contains(it.text) }))
                 if (turn.toolCalls.isEmpty()) {
                     if (words.isEmpty()) add(ChatItem.Answer(id(), "I'm not sure how to answer that. Could you ask it another way?"))
                     return
@@ -120,6 +126,7 @@ class ChatEngine(
                     history += buildJsonObject {
                         put("role", "tool"); put("tool_call_id", call.id); put("content", forModel)
                     }
+                    turnLinks += tools.takeLinks()
                 }
             }
             add(ChatItem.Answer(id(), "That took more steps than I can do at once. Could you ask for one thing at a time?"))
@@ -200,6 +207,7 @@ class ChatEngine(
         val today = data.today()
         return """
             You are the money helper inside Tally, the user's own budget app. Today is $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}).
+            ${if (data.book == com.chanuka.tally.domain.Book.Company) "This chat is about the company side (${data.companyName}): its spending, accounts, budgets and subscriptions. Payments added here go to the company." else "This chat is about the user's personal money. Company payments (${data.companyName}) are kept apart; use side \"company\" or \"both\" only when the user asks about them."}
             All amounts are shown in ${data.mainCurrency}. Tool results already give amounts in ${data.mainCurrency}.
             Rules:
             - Always use the tools to get real numbers. Never guess, round differently or invent amounts, dates or merchants. Quote amounts exactly as the tools give them, with the currency.
@@ -211,6 +219,9 @@ class ChatEngine(
             - For a receipt picture or PDF, read the shop, the total paid, the currency, the date and a category, then call add_payment.
             - check_email_now reads new Gmail receipts. Use scan_older_emails only when the user asks for older emails.
             - For forgotten subscriptions, look at get_subscriptions: long-running ones, price rises, several in the same category, and ones Tally found on its own.
+            - For "can I afford" questions, call can_i_afford and answer yes, no or tight with the one reason that decides it.
+            - The user can move payments between personal and company (move_to_company), add notes (set_note), create, rename and remove categories, move a merchant to a category, and add bills to be reminded about.
+            - Salary and other money received, and transfers between the user's own accounts (like CBQ to Nations Trust), are in get_money_in. They are never spending.
             - If something can't be done in Tally, say so plainly.
             Categories: ${com.chanuka.tally.domain.Category.entries.joinToString(", ") { it.label }}.
         """.trimIndent()

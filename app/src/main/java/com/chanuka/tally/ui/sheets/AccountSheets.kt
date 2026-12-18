@@ -59,7 +59,7 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
 
     TallySheet(onDismiss) {
         SheetTitle(
-            if (isCash) "Cash wallet" else if (existing == null) "Add a bank account" else "Edit account",
+            if (isCash) "Cash wallet" else if (existing == null) (if (tally.isCompany) "Add a ${tally.company.shownName} bank account" else "Add a bank account") else "Edit account",
             "Type the balance on a day you know it. Tally adds salary and takes away spending from then on. It never connects to your bank.",
         )
         if (!isCash) {
@@ -84,7 +84,7 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
             tried = true
             if (opening == null || (!isCash && name.isBlank())) return@PrimaryButton
             val a = Account(existing?.id ?: 0, if (isCash) "Cash wallet" else name.trim(), existing?.kind ?: AccountKind.Bank,
-                currency, opening, date, last4.takeIf { it.length == 4 })
+                currency, opening, date, last4.takeIf { it.length == 4 }, company = existing?.company ?: tally.isCompany)
             scope.launch { tally.repo?.saveAccount(a); snackbar.showSnackbar("Saved ${a.name}") }
             onDismiss()
         }, Modifier.fillMaxWidth())
@@ -221,7 +221,7 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
         PrimaryButton("Save", {
             tried = true
             if (missing != null) return@PrimaryButton
-            val i = Income(existing?.id ?: 0, name.trim().ifBlank { "Salary" }, v ?: 0.0, currency, day ?: 1, account, start, repeats)
+            val i = Income(existing?.id ?: 0, name.trim().ifBlank { "Salary" }, v ?: 0.0, currency, day ?: 1, account, start, repeats, company = existing?.company ?: tally.isCompany)
             scope.launch { tally.repo?.saveIncome(i) }
             onDismiss()
         }, Modifier.fillMaxWidth())
@@ -280,6 +280,7 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
                 nextRenewal = next, cycle = cycle, id = existing?.id ?: 0,
                 domain = website.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/').ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
                 autoDetected = existing?.autoDetected ?: false,
+                company = existing?.company ?: tally.isCompany,
             )
             scope.launch { tally.repo?.saveSubscription(s) }
             onDismiss()

@@ -30,14 +30,23 @@ class MainActivity : FragmentActivity() {
 
     private fun lockOn() = TallyRepository.get(this).prefs.value.lock
 
+    /** A page to open, set by a notification (the Sunday summary opens the chat). */
+    private val openPage = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(OPEN)?.let { openPage.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestHighestRefreshRate()
         locked.value = lockOn() && canLock(this)
+        openPage.value = intent?.getStringExtra(OPEN)
         setContent {
             TallyTheme {
-                if (locked.value) LockScreen(onUnlock = ::unlock) else TallyApp()
+                if (locked.value) LockScreen(onUnlock = ::unlock) else TallyApp(openPage.value) { openPage.value = null }
             }
         }
     }
@@ -98,6 +107,8 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
+        /** Extra on the intent naming a page to open, like "chat". */
+        const val OPEN = "open"
         private const val authenticators =
             BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 

@@ -22,7 +22,14 @@ data class ParsedReceipt(
     val cardLast4: String? = null,
     val isWithdrawal: Boolean = false,
     val confident: Boolean = true,
+    /** Spent, received (salary, a transfer arriving) or sent to your own account abroad. */
+    val direction: Direction = Direction.Spent,
+    /** A bank charge the email names separately, in [currency]. */
+    val fee: Double? = null,
 )
+
+/** Which way the money went. Only [Spent] counts as spending. */
+enum class Direction { Spent, Received, Sent }
 
 interface ReceiptReader {
     fun canRead(email: EmailIn): Boolean
@@ -45,7 +52,7 @@ object ReceiptParsers {
 
     /** Emails that mention money but aren't money spent: refunds, codes, statements, failed payments, offers. */
     private val notSpendingText = Regex(
-        """(?i)(\brefunded\b|\brefund (?:of|is|has)\b|\byour refund\b|\bmoney back\b|\bone[- ]time password\b|\bOTP (?:is|for)\b|\bverification code is\b|\bamount due\b|\bminimum payment\b|\bpayment (?:has )?failed\b|\b(?:was|been) declined\b|\bcouldn'?t charge\b|\bcould not charge\b|\bunsuccessful\b|\bstatement is ready\b|\bhas shipped\b|\bout for delivery\b)""",
+        """(?i)(\bupcoming payment\b|\bpayment reminder\b|\bwill be (?:charged|debited|deducted)\b|\bwill (?:auto[- ]?)?renew\b|\brenews on\b|\btrial ends\b|\bdue (?:on|date)\b|\bprice (?:change|increase)\b|\bearn (?:up to )?(?:QAR|QR|USD|AED|LKR|\d)|\bchance to win\b|\bcashback offer\b|\bpre-?approved\b|\byou could (?:get|win|save)\b|\brefunded\b|\brefund (?:of|is|has)\b|\byour refund\b|\bmoney back\b|\bone[- ]time password\b|\bOTP (?:is|for)\b|\bverification code is\b|\bamount due\b|\bminimum payment\b|\bpayment (?:has )?failed\b|\b(?:was|been) declined\b|\bcouldn'?t charge\b|\bcould not charge\b|\bunsuccessful\b|\bstatement is ready\b|\bhas shipped\b|\bout for delivery\b)""",
     )
     private val offerSubject = Regex("""(?i)(\d+\s?% off|\boffer\b|\bdeal\b|\bsale\b|\bpromo|\bvoucher|\bcoupon)""")
 
@@ -89,24 +96,75 @@ object ReceiptParsers {
     private fun from(email: EmailIn, vararg domains: String) =
         domains.any { email.from.lowercase().contains(it) }
 
-    private val cbq = object : ReceiptReader {
-        override fun canRead(email: EmailIn) = from(email, "cbq.qa", "cbq.com")
+    private val receivedWords = Regex("""(?i)(\bcredited\b|\bhas been credited\b|\bdeposit(?:ed)?\b|\bsalary\b|\binward (?:remittance|transfer)\b|\bincoming (?:transfer|remittance|payment)\b|\breceived (?:an? )?(?:amount|transfer|payment|remittance|funds)\b|\bfunds received\b|\bcredit (?:alert|advice|transaction)\b)""")
+    private val sentWords = Regex("""(?i)(\bfunds? transfer\b|\btransfer(?:red)? (?:of|to|from)\b|\b(?:outward|international) (?:remittance|transfer)\b|\bremittance\b|\bsent to\b|\bbeneficiary\b|\bwire transfer\b|\btelegraphic transfer\b)""")
+    private val spentWords = Regex("""(?i)(\bwas used\b|\bpurchase\b|\bPOS\b|\bpoint of sale\b|\bcard transaction\b|\be-?commerce\b|\bdebited\b|\bpayment (?:to|at)\b|\bspent\b|\bbill payment\b|\bpaid\b)""")
+    private val atmWords = Regex("""(?i)\b(atm|cash withdrawal|withdrawn)\b""")
+    private val feeLine = Regex("""(?i)\b(?:charges?|fees?|commission)\b[^\d\n]{0,20}?(?:(QAR|QR|USD|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR))""")
+    private val salaryWord = Regex("""(?i)\bsalary\b|\bpayroll\b|\bWPS\b""")
+
+    /** A fee the email names on its own line, like "Charges: QAR 15.00". */
+    fun findFee(text: String): Double? = feeLine.find(text)?.let { m ->
+        (m.groupValues[2].ifBlank { m.groupValues[3] }).replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }
+    }
+
+    /**
+     * A bank's alert: money spent with a card, cash from an ATM, money received (salary, a transfer arriving)
+     * or a transfer sent. An email from the bank that is none of these (an offer, a notice, a statement) isn't counted.
+     */
+    private fun bank(bankName: String, defaultCurrency: String, vararg domains: String) = object : ReceiptReader {
+        override fun canRead(email: EmailIn) = from(email, *domains)
         override fun read(email: EmailIn): ParsedReceipt? {
-            val (amount, cur) = findAmount(email.text) ?: return null
-            val withdrawal = Regex("(?i)\\b(atm|cash withdrawal|withdrawn)\\b").containsMatchIn(email.text)
-            val merchant = if (withdrawal) "ATM withdrawal" else atMerchant.find(email.text)?.groupValues?.get(1)?.let(::tidy) ?: "Card payment"
-            return ParsedReceipt(
-                merchant = merchant, amount = amount, currency = cur,
-                category = if (withdrawal) Category.Other else Category.Other,
-                cardLast4 = findCard(email.text), isWithdrawal = withdrawal,
-                confident = withdrawal || merchant != "Card payment",
-            )
+            val text = email.subject + "\n" + email.text
+            val amountAt = findAmount(email.text) ?: findAmount(email.subject)
+            val (amount, cur) = amountAt ?: return null
+            val currency = if (amountAt == null) defaultCurrency else cur
+            val last4 = findCard(email.text)
+            val withdrawal = atmWords.containsMatchIn(text) && !receivedWords.containsMatchIn(email.subject)
+            val merchantAt = atMerchant.find(email.text)?.groupValues?.get(1)?.let(::tidy)
+            return when {
+                withdrawal -> ParsedReceipt("ATM withdrawal", amount, currency, Category.Other, last4, isWithdrawal = true)
+                receivedWords.containsMatchIn(text) && !Regex("(?i)\\bwas used\\b|\\bpurchase\\b").containsMatchIn(text) ->
+                    ParsedReceipt(
+                        if (salaryWord.containsMatchIn(text)) "Salary" else "Money received at $bankName",
+                        amount, currency, Category.Other, last4, direction = Direction.Received,
+                    )
+                sentWords.containsMatchIn(text) && merchantAt == null ->
+                    ParsedReceipt("Transfer from $bankName", amount, currency, Category.Other, last4, direction = Direction.Sent, fee = findFee(email.text))
+                spentWords.containsMatchIn(text) || merchantAt != null -> ParsedReceipt(
+                    merchant = merchantAt ?: "Card payment", amount = amount, currency = currency,
+                    category = Category.Other, cardLast4 = last4,
+                    confident = merchantAt != null,
+                )
+                // Anything else from the bank (an offer, a notice, a balance) isn't a payment.
+                else -> null
+            }
         }
     }
+
+    private val cbq = bank("CBQ", "QAR", "cbq.qa", "cbq.com")
+    private val combank = bank("Commercial Bank", "LKR", "combank.lk", "combank.net")
+    private val ntb = bank("Nations Trust", "LKR", "nationstrust.com", "ntb.lk")
+
+    /** True when the email comes from one of the banks Tally knows. */
+    fun isBank(email: EmailIn) = listOf(cbq, combank, ntb).any { it.canRead(email) }
+
+    /** Which of your banks wrote the email: "CBQ", "Commercial Bank" or "Nations Trust", or null. */
+    fun bankOf(from: String): String? = when {
+        Regex("(?i)cbq\\.(qa|com)").containsMatchIn(from) -> "CBQ"
+        Regex("(?i)combank\\.(lk|net)").containsMatchIn(from) -> "Commercial Bank"
+        Regex("(?i)nationstrust\\.com|ntb\\.lk").containsMatchIn(from) -> "Nations Trust"
+        else -> null
+    }
+
+    /** Words that show money was actually paid, not just talked about (a trip, an order, a receipt). */
+    private val paidWords = Regex("""(?i)\b(receipt|invoice|paid|charged|your trip|thanks for (?:riding|your order|ordering)|your (?:trip|order|ride)|trip fare|order (?:is |has been )?(?:confirmed|placed|delivered)|payment (?:successful|received|confirmed|confirmation)|total (?:paid|charged)|amount (?:paid|charged)|card was used|purchase|transaction)\b""")
 
     private fun simple(merchant: String, category: Category, vararg domains: String) = object : ReceiptReader {
         override fun canRead(email: EmailIn) = from(email, *domains)
         override fun read(email: EmailIn): ParsedReceipt? {
+            // A news email or offer from the same company mentions money but isn't a payment.
+            if (!paidWords.containsMatchIn(email.subject + "\n" + email.text.take(4000)) && totalLine.find(email.text) == null) return null
             val (amount, cur) = findTotal(email.text) ?: return null
             return ParsedReceipt(merchant, amount, cur, category, findCard(email.text))
         }
@@ -123,7 +181,7 @@ object ReceiptParsers {
     }
 
     val readers: List<ReceiptReader> = listOf(
-        cbq,
+        cbq, combank, ntb,
         simple("Uber", Category.Transport, "uber.com"),
         simple("Careem", Category.Transport, "careem.com"),
         simple("Talabat", Category.Food, "talabat.com"),
@@ -139,7 +197,8 @@ object ReceiptParsers {
     fun parse(email: EmailIn): ParsedReceipt? {
         if (notSpending(email)) return null
         readers.firstOrNull { it.canRead(email) }?.let { return it.read(email) }
-        if (!receiptWords.containsMatchIn(email.subject + "\n" + email.text)) return null
+        val words = email.subject + "\n" + email.text
+        if (!paidWords.containsMatchIn(words) && !(receiptWords.containsMatchIn(words) && totalLine.find(email.text) != null)) return null
         val (amount, cur) = findTotal(email.text) ?: return null
         return ParsedReceipt(
             merchant = senderName(email.from),

@@ -89,6 +89,7 @@ val Category.icon: ImageVector
         Category.Food -> Lucide.Utensils
         Category.Transport -> Lucide.CarFront
         Category.Subscriptions -> Lucide.Repeat2
+        Category.Fees -> Lucide.Landmark
         Category.Other -> Lucide.Ellipsis
         // Your own categories share one icon; their colour tells them apart.
         else -> Lucide.Tag
@@ -109,16 +110,21 @@ fun Category.inkColor(): Color {
 }
 
 /** Press feedback from the design: shrink to 96% while held, back in 180 ms. */
-fun Modifier.pressable(enabled: Boolean = true, role: Role = Role.Button, onClick: () -> Unit): Modifier = composed {
+fun Modifier.pressable(enabled: Boolean = true, role: Role = Role.Button, haptic: Haptics.Kind? = Haptics.Kind.Tap, onClick: () -> Unit): Modifier = composed {
+    val view = androidx.compose.ui.platform.LocalView.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(180), label = "press")
     // Read while drawing only, so a press never redraws the content inside.
     graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-        .clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
+        .clickable(interactionSource = source, indication = null, enabled = enabled, role = role) {
+            // Every tap gets a light tick, so the app feels the same everywhere.
+            haptic?.let { Haptics.play(view, it) }
+            onClick()
+        }
 }
 
-fun Modifier.pressable(onClick: () -> Unit): Modifier = pressable(true, Role.Button, onClick)
+fun Modifier.pressable(onClick: () -> Unit): Modifier = pressable(true, Role.Button, Haptics.Kind.Tap, onClick)
 
 /** When the current screen opened. Rows that appear later, while scrolling, show at once. */
 val LocalScreenOpened = androidx.compose.runtime.staticCompositionLocalOf { 0L }
@@ -400,6 +406,7 @@ fun ListRow(
 @Composable
 fun TallyToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalTallyColors.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val reduce = LocalReduceMotion.current
     val pos by animateFloatAsState(if (checked) 1f else 0f, tween(if (reduce) 0 else 200, easing = FastOutSlowInEasing), label = "toggle")
     Box(
@@ -407,7 +414,7 @@ fun TallyToggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
             .background(
                 if (checked) Brush.linearGradient(listOf(c.emberLight, c.ember)) else Brush.linearGradient(listOf(c.toggleOff, c.toggleOff)),
             )
-            .clickable(role = Role.Switch) { onChange(!checked) }
+            .clickable(role = Role.Switch) { Haptics.play(view, Haptics.Kind.Toggle); onChange(!checked) }
             .padding(3.dp),
     ) {
         Box(

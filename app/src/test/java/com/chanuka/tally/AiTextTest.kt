@@ -80,7 +80,7 @@ class RangeScanTest {
         val saved = mutableListOf<com.chanuka.tally.data.db.PurchaseEntity>()
         val r = com.chanuka.tally.data.sync.GmailSync(mail, com.chanuka.tally.data.sync.PurchaseStore { saved += it; it.size },
             java.time.ZoneId.of("Asia/Qatar"), com.chanuka.tally.data.ai.Assistant(api))
-            .runRange(java.time.LocalDate.of(2026, 9, 1), java.time.LocalDate.of(2026, 9, 30), isKnown = { it == "gmail:old" }) { _, _ -> }
+            .runRange(java.time.LocalDate.of(2026, 9, 1), java.time.LocalDate.of(2026, 9, 30), isKnown = { it == "gmail:old" }, progress = { _, _ -> })
         org.junit.Assert.assertEquals(1, asked)
         org.junit.Assert.assertEquals(1, r.added)
         org.junit.Assert.assertEquals(30.0, saved.single().amount, 0.001)

@@ -61,7 +61,6 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val tally = LocalTally.current
-    val later: () -> Unit = { scope.launch { snackbar.showSnackbar("This setting arrives in a later step") } }
 
     val p = tally.prefs
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
@@ -144,9 +143,18 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             }
         }
         item {
-            Group("Look", 6) {
-                Row(Icons.Outlined.Palette, "Design preview", "Every message, pop-up and state", onClick = onDesignPreview)
-                Row(Icons.Outlined.Widgets, "Widgets", "Long-press your home screen, then Widgets, then Tally", onClick = {})
+            Group("Home screen", 6) {
+                Row(Icons.Outlined.Widgets, "Add a widget", "This month's total on your home screen", onClick = {
+                    val mgr = android.appwidget.AppWidgetManager.getInstance(context)
+                    val asked = mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(
+                        android.content.ComponentName(context, com.chanuka.tally.widget.MediumWidgetReceiver::class.java), null, null,
+                    )
+                    if (!asked) scope.launch { snackbar.showSnackbar("Long-press your home screen, tap Widgets, then pick Tally") }
+                })
+                // The design preview is only for checking the design in test builds, never in the real app.
+                if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    Row(Icons.Outlined.Palette, "Design preview", "Test builds only", onClick = onDesignPreview)
+                }
             }
         }
         item {

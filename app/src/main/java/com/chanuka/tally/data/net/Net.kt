@@ -56,6 +56,10 @@ object Net {
         }
     }
 
+    /** The backup lookup on its own, for the emulator test. */
+    fun lookupOverHttps(host: String): List<InetAddress> =
+        resolvers.firstNotNullOfOrNull { base -> runCatching { overHttps(base, host) }.getOrNull()?.takeIf { it.isNotEmpty() } }.orEmpty()
+
     private fun overHttps(base: String, host: String): List<InetAddress> {
         val req = Request.Builder().url(base + host).header("Accept", "application/dns-json").build()
         resolverClient.newCall(req).execute().use { res ->

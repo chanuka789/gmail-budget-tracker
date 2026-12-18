@@ -39,7 +39,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.YearMonth
 
 /**
- * Renders every screen with sample data, in light and dark, so the design can be checked
+ * Renders every screen with sample data (tests only, never the app) and empty states, in light and dark, so the design can be checked
  * without a phone. Run with: ./gradlew recordRoborazziDebug -Pscreenshots
  */
 @RunWith(RobolectricTestRunner::class)
@@ -49,11 +49,18 @@ import java.time.YearMonth
 class ScreenPictures {
     @get:Rule val compose = createComposeRule()
 
-    private fun shot(name: String, dark: Boolean, sheet: Boolean = false, content: @Composable () -> Unit) {
+    private val sample = TallyState(
+        purchases = com.chanuka.tally.data.SampleData.purchases, isSample = true,
+        budgets = com.chanuka.tally.data.SampleData.budgets, accounts = com.chanuka.tally.data.SampleData.accounts,
+        deposits = com.chanuka.tally.data.SampleData.deposits, incomes = com.chanuka.tally.data.SampleData.incomes,
+        subscriptions = com.chanuka.tally.data.SampleData.subscriptions,
+    )
+
+    private fun shot(name: String, dark: Boolean, sheet: Boolean = false, state: TallyState = sample, content: @Composable () -> Unit) {
         if (dark) RuntimeEnvironment.setQualifiers("+night")
         compose.setContent {
             TallyTheme {
-                CompositionLocalProvider(LocalTally provides TallyState()) {
+                CompositionLocalProvider(LocalTally provides state) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         GlassBackground()
                         content()
@@ -85,5 +92,12 @@ class ScreenPictures {
     @Test fun budgetsSheet() = shot("8_sheet_budgets", true, sheet = true) { BudgetsSheet {} }
     @Test fun accountSheet() = shot("8_sheet_account", false, sheet = true) { AccountSheet(null) {} }
     @Test fun wholeAppLight() = shot("0_app", false) { TallyApp() }
+    @Test fun homeEmpty() = shot("9_home_empty", false, state = TallyState()) { HomeScreen(period, {}, {}, {}) }
+    @Test fun homeEmptyConnected() = shot("9_home_empty_connected", true, state = TallyState(gmail = com.chanuka.tally.data.GmailState.Connected(System.currentTimeMillis(), 0))) { HomeScreen(period, {}, {}, {}) }
+    @Test fun activityEmpty() = shot("9_activity_empty", false, state = TallyState()) { TransactionsScreen(period) {} }
+    @Test fun subscriptionsEmpty() = shot("9_subscriptions_empty", false, state = TallyState()) { SubscriptionsScreen() }
+    @Test fun accountsEmpty() = shot("9_accounts_empty", false, state = TallyState()) { AccountsScreen {} }
+    @Test fun gmailErrorBanner() = shot("9_home_gmail_error", false, state = TallyState(gmail = com.chanuka.tally.data.GmailState.Error(com.chanuka.tally.data.net.Net.friendly(java.net.UnknownHostException("x"), "Gmail")))) { HomeScreen(period, {}, {}, {}) }
+    @Test fun scanSheet() = shot("8_sheet_scan", false, sheet = true) { com.chanuka.tally.ui.sheets.ScanSheet {} }
     @Test fun wholeAppDark() = shot("0_app", true) { TallyApp() }
 }

@@ -4,7 +4,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.chanuka.tally.data.AiState
 import com.chanuka.tally.data.GmailState
 import com.chanuka.tally.data.Prefs
-import com.chanuka.tally.data.SampleData
 import com.chanuka.tally.data.TallyRepository
 import com.chanuka.tally.domain.Account
 import com.chanuka.tally.domain.Category
@@ -15,19 +14,19 @@ import com.chanuka.tally.domain.Purchase
 import com.chanuka.tally.domain.Subscription
 import java.time.LocalDate
 
-/** What every screen needs. Until real data exists, screens show sample data so the design can be seen. */
+/** What every screen needs. Only your own data: empty until Gmail or you add something. */
 data class TallyState(
-    val purchases: List<Purchase> = SampleData.purchases,
-    /** True until real purchases are saved and Gmail is connected; screens then show sample data. */
-    val isSample: Boolean = true,
+    val purchases: List<Purchase> = emptyList(),
+    /** Only true in design tests. The app always shows your own data. */
+    val isSample: Boolean = false,
     val gmail: GmailState = GmailState.NotConnected,
     val ai: AiState = AiState.NoKey,
     val prefs: Prefs = Prefs(),
-    val budgets: Map<Category, Double> = SampleData.budgets,
-    val accounts: List<Account> = SampleData.accounts,
-    val deposits: List<Deposit> = SampleData.deposits,
-    val incomes: List<Income> = SampleData.incomes,
-    val subscriptions: List<Subscription> = SampleData.subscriptions,
+    val budgets: Map<Category, Double> = emptyMap(),
+    val accounts: List<Account> = emptyList(),
+    val deposits: List<Deposit> = emptyList(),
+    val incomes: List<Income> = emptyList(),
+    val subscriptions: List<Subscription> = emptyList(),
     val rates: Map<String, Double> = emptyMap(),
     /** A notification and an email that may be one payment, waiting for "Same payment?". */
     val duplicates: List<Pair<Purchase, Purchase>> = emptyList(),

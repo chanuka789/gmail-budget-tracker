@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -119,7 +120,8 @@ class ChatChecks {
 
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
-        rule.onAllNodes(m and hasClickAction()).onFirst().performClick()
+        // Buttons low in a pop-up can sit under the keyboard: scroll them into view first, as a person would.
+        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }.performClick()
         rule.waitForIdle()
     }
 

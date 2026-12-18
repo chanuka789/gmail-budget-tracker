@@ -124,7 +124,21 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         }
         item {
             Group("Security & backup", 5) {
-                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v -> set { it.copy(lock = v) } }
+                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v ->
+                    if (!v) set { it.copy(lock = false) }
+                    else if (!com.chanuka.tally.MainActivity.canLock(context)) scope.launch {
+                        snackbar.showSnackbar("Set up a fingerprint or screen lock in your phone's settings first")
+                    }
+                    else (context as? androidx.fragment.app.FragmentActivity)?.let { act ->
+                        androidx.biometric.BiometricPrompt(act, androidx.core.content.ContextCompat.getMainExecutor(act),
+                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                                    set { it.copy(lock = true) }
+                                    scope.launch { snackbar.showSnackbar("Lock is on. Tally asks each time you open it") }
+                                }
+                            }).authenticate(com.chanuka.tally.MainActivity.promptInfo())
+                    }
+                }
                 Row(Icons.Outlined.Backup, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
                 Row(Icons.Outlined.TableChart, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
             }

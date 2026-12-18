@@ -125,7 +125,7 @@ class TallyRepository private constructor(private val context: Context) {
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
         } catch (e: Exception) {
-            _gmail.value = GmailState.Error(e.message ?: "Couldn't reach Gmail")
+            _gmail.value = GmailState.Error(com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
         }
     }
 
@@ -153,7 +153,7 @@ class TallyRepository private constructor(private val context: Context) {
                 val rules = money.rules().associate { it.merchantKey to category(it.category) }
                 val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
                 val result = GmailSync(GmailClient(access), store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
-                    .runRange(from, to, isKnown = { db.purchases().isKnown(it) }) { done, total -> _scan.value = ScanState(true, done, total) }
+                    .runRange(from, to, isKnown = { db.purchases().isKnown(it) }, progress = { done, total -> _scan.value = ScanState(true, done, total) })
                 afterNewPurchases()
                 listeners.forEach { it(result.added) }
                 _scan.value = ScanState(
@@ -168,7 +168,7 @@ class TallyRepository private constructor(private val context: Context) {
             } catch (_: AuthExpiredException) {
                 _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
             } catch (e: Exception) {
-                _scan.value = ScanState(false, 0, 0, message = e.message ?: "Couldn't reach Gmail")
+                _scan.value = ScanState(false, 0, 0, message = com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
             }
         }
     }

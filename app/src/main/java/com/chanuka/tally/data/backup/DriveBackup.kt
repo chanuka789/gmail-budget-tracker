@@ -82,7 +82,7 @@ object BackupCrypto {
  * Only Tally can see that folder. The last 7 backups are kept.
  */
 object DriveBackup {
-    private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
+    private val http = com.chanuka.tally.data.net.Net.client(60)
     private val json = Json { ignoreUnknownKeys = true }
     private const val API = "https://www.googleapis.com/drive/v3/files"
 
@@ -125,7 +125,7 @@ object DriveBackup {
             context.getSharedPreferences("tally", Context.MODE_PRIVATE).edit().putLong("backup_last", System.currentTimeMillis()).apply()
             null
         } catch (e: Exception) {
-            e.message ?: "Backup didn't work"
+            com.chanuka.tally.data.net.Net.friendly(e, "Google Drive")
         }
     }
 
@@ -147,7 +147,7 @@ object DriveBackup {
             SecretBox(context).put(SecretBox.BACKUP_PHRASE, phrase)
             null
         } catch (e: Exception) {
-            e.message ?: "Restore didn't work"
+            com.chanuka.tally.data.net.Net.friendly(e, "Google Drive")
         }
     }
 

@@ -50,6 +50,25 @@ class GmailPaceTest {
         assertEquals(listOf(30L), paused)
     }
 
+    /** A slow connection (often a VPN) gets three more tries, quietly, before Tally shows a problem. */
+    @Test fun slowConnectionIsTriedAgain() = runBlocking {
+        var tries = 0
+        val paused = mutableListOf<Long>()
+        val result = withGmailRetry(onWait = { paused += it }, sleep = { }) {
+            tries++
+            if (tries < 3) throw java.net.SocketTimeoutException("timeout")
+            "done"
+        }
+        assertEquals("done", result)
+        assertEquals(listOf(3L, 8L), paused)
+    }
+
+    @Test fun refusedSignInIsNotRetried() = runBlocking {
+        var tries = 0
+        runCatching { withGmailRetry(sleep = { }) { tries++; throw GmailRefusedException(GmailRefusedException.Kind.NoPermission, "no") } }
+        assertEquals(1, tries)
+    }
+
     /** A big mailbox: 1,200 emails, Gmail refusing twice midway. Everything still arrives, saved in small groups, read once. */
     @Test fun bigMailboxSavesAsItGoes() = runBlocking {
         val fetched = mutableListOf<String>()

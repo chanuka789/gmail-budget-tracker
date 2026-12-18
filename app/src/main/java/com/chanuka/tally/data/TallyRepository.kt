@@ -239,6 +239,34 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
+    /** One sample email's result in Settings > Test DeepSeek. */
+    data class AiTestResult(val sample: com.chanuka.tally.domain.ai.SampleReceipts.Sample, val problems: List<String>, val read: String?)
+
+    /**
+     * Sends Tally's made-up sample emails (never your own) through your DeepSeek key, the same way a real
+     * receipt is read, and reports what DeepSeek got right. Null when no key is set.
+     */
+    suspend fun testDeepSeek(onResult: (AiTestResult) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val a = assistant() ?: return@withContext false
+        for (s in com.chanuka.tally.domain.ai.SampleReceipts.all) {
+            val result = try {
+                val got = a.readReceipt(s.email)
+                val read = got?.let { g ->
+                    "${g.receipt.merchant} · ${g.receipt.currency} ${"%,.2f".format(g.receipt.amount)} · ${g.receipt.category.label}" +
+                        (if (g.isSubscription) " · renews" else "") + (if (g.receipt.isWithdrawal) " · ATM cash" else "") + (g.domain?.let { " · $it" } ?: "")
+                } ?: "Not spending"
+                AiTestResult(s, com.chanuka.tally.domain.ai.SampleReceipts.differences(s, got), read)
+            } catch (_: BadKeyException) {
+                _ai.value = AiState.Problem("DeepSeek didn't accept your key")
+                onResult(AiTestResult(s, listOf("DeepSeek didn't accept your key"), null)); return@withContext true
+            } catch (e: Exception) {
+                AiTestResult(s, listOf(com.chanuka.tally.data.net.Net.friendly(e, "DeepSeek")), null)
+            }
+            onResult(result)
+        }
+        true
+    }
+
     fun removeDeepSeekKey() { secrets.put(SecretBox.DEEPSEEK_KEY, null); _ai.value = AiState.NoKey }
 
     /** Writes a short plain-words summary of [month]. Only totals per category are sent. Returns null on success. */

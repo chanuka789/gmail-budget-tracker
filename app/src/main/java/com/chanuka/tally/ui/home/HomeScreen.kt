@@ -142,8 +142,9 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
             item {
                 ScreenTitle("Tally", eyebrow = greeting(), modifier = Modifier.enterOnce(0)) {
                     val g = tally.gmail
+                    // The crossed-out mail only means "not connected"; a failed check keeps the plain mail, in the warm colour.
                     val problem = g is GmailState.Error || g is GmailState.NeedsSignIn || g is GmailState.NotConnected
-                    CircleButton(if (problem) Lucide.MailX else Lucide.Mail, "Gmail", { sheet = "gmail" }, tint = if (problem) c.accent else null)
+                    CircleButton(if (gmailLinked(g)) Lucide.Mail else Lucide.MailX, "Gmail", { sheet = "gmail" }, tint = if (problem) c.accent else null)
                     CircleButton(Lucide.Landmark, "Accounts", onAccounts)
                 }
             }
@@ -198,13 +199,28 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
             if (summary.total <= 0.0) {
                 item {
                     TallyCard(Modifier.enterOnce(3)) {
-                        StateMessage(
-                            Lucide.ReceiptText, "Nothing here yet",
-                            if (tally.gmail is GmailState.Connected) "No spending found for ${period.label}. Try another month, or scan older emails."
-                            else "Connect Gmail and Tally fills this in from your receipts.",
-                            action = if (tally.gmail is GmailState.Connected) "Scan older emails" else "Connect Gmail",
-                            onAction = { if (tally.gmail is GmailState.Connected) sheet = "scan" else tally.connectGmail() },
-                        )
+                        val g = tally.gmail
+                        when {
+                            !gmailLinked(g) -> StateMessage(
+                                Lucide.ReceiptText, "Nothing here yet",
+                                "Connect Gmail and Tally fills this in from your receipts.",
+                                action = "Connect Gmail", onAction = tally.connectGmail,
+                            )
+                            g is GmailState.Error -> StateMessage(
+                                Lucide.ReceiptText, "Nothing here yet",
+                                "Gmail is connected. Tally adds your receipts as soon as it can reach Gmail.",
+                                action = "Try again", onAction = tally.checkNow,
+                            )
+                            g is GmailState.Checking || g is GmailState.Slowing || g is GmailState.Paused -> StateMessage(
+                                Lucide.ReceiptText, "Nothing here yet",
+                                "Tally is checking your receipts now. They show here as they're found.",
+                            )
+                            else -> StateMessage(
+                                Lucide.ReceiptText, "Nothing here yet",
+                                "No spending found for ${period.label}. Try another month, or scan older emails.",
+                                action = "Scan older emails", onAction = { sheet = "scan" },
+                            )
+                        }
                     }
                 }
             } else {
@@ -496,6 +512,10 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
         }
     }
 }
+
+/** Gmail is connected, even if the last check failed or is still running. */
+internal fun gmailLinked(g: GmailState): Boolean =
+    g !is GmailState.NotConnected && g !is GmailState.NeedsSignIn && !(g is GmailState.Error && g.signInAgain)
 
 private fun greeting(): String {
     val h = java.time.LocalTime.now().hour

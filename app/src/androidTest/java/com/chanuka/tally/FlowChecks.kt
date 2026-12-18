@@ -109,7 +109,7 @@ class FlowChecks {
 
     @Test fun everySettingsSheetOpensAndCloses() {
         tab("Settings")
-        for (row in listOf("DeepSeek key", "Scan older emails", "Budgets", "Currencies", "Google Drive backup")) {
+        for (row in listOf("DeepSeek key", "Test DeepSeek", "Scan older emails", "Budgets", "Currencies", "Google Drive backup")) {
             rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(row))
             tapText(row)
             waitFor(hasContentDescription("Close"))

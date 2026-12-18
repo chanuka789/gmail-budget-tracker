@@ -93,7 +93,7 @@ object Net {
         is UnknownHostException ->
             "Tally couldn't reach $what. Check that Tally is allowed to use Wi-Fi and mobile data in your phone's app settings, and that Private DNS is set to Automatic, then try again."
         is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
-            "$what took too long to answer. Check your connection and try again."
+            "$what took too long to answer, even after a few tries. If a VPN is on, try another server or turn it off for a minute, then tap Try again."
         is javax.net.ssl.SSLException ->
             "A secure connection to $what failed. If a VPN or firewall app checks traffic, allow Tally in it, then try again."
         is java.net.ConnectException, is java.net.NoRouteToHostException ->

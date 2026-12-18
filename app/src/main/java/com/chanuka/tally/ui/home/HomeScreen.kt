@@ -103,7 +103,7 @@ import kotlin.math.abs
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
-fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit, onOpen: (String) -> Unit = {}) {
+fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit, onOpen: (String) -> Unit = {}, onReview: () -> Unit = onSeeAll) {
     val today = LocalDate.now()
     val current = YearMonth.from(today)
     val tally = LocalTally.current
@@ -172,7 +172,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     TallyBanner(
                         "${tally.unsure.size} ${if (tally.unsure.size == 1) "payment" else "payments"} to check",
                         "Tally wasn't sure about these. A quick look keeps your totals right.",
-                        BannerKind.Warning, action = "Review", onAction = onSeeAll,
+                        BannerKind.Warning, action = "Review", onAction = onReview,
                     )
                 }
             }

@@ -1009,6 +1009,48 @@ class TallyRepository private constructor(private val context: Context) {
         afterNewPurchases()
     }
 
+    /**
+     * Uber is counted only from CBQ's card alert, never from Uber's own emails. Saved card names like "Ubr* Pending" become
+     * "Uber" in Transport with its logo. An Uber email joined to its CBQ alert gives way to the alert; one with no alert is
+     * kept, marked for you to check. Runs once; every change can be undone.
+     */
+    private suspend fun uberOnce() {
+        if (prefsSp.getBoolean(KEY_UBER_FIXED, false)) return
+        // Card names Tally can now name properly.
+        db.purchases().all().filter { it.kind == "spend" && com.chanuka.tally.domain.CardNames.looksRaw(it.merchant) }.forEach { e ->
+            val k = com.chanuka.tally.domain.CardNames.of(e.merchant) ?: return@forEach
+            db.purchases().update(e.copy(merchant = k.name, domain = e.domain ?: k.domain,
+                category = if (e.category == Category.Other.name) k.category.name else e.category))
+        }
+        val fromUber = { e: PurchaseEntity -> com.chanuka.tally.data.sync.GmailSync.fromUber(e.fromAddress.orEmpty()) }
+        val aside = db.purchases().observeSetAside().first()
+        for (u in db.purchases().all().filter { it.kind == "spend" && fromUber(it) }) {
+            // Joined before with its CBQ alert kept aside: the alert comes back and the Uber email goes aside instead.
+            val linked = u.linkedKeys.orEmpty().split(",").filter { it.isNotBlank() }
+            val alert = aside.firstOrNull { it.reason == "merged" && it.sourceKey in linked }
+            if (alert != null) {
+                restore(alert.id)
+                val bank = db.purchases().all().firstOrNull { it.sourceKey == alert.sourceKey }
+                val uber = db.purchases().byId(u.id)
+                if (bank != null && uber != null) {
+                    val k = com.chanuka.tally.domain.CardNames.of(bank.merchant)
+                    db.purchases().update(bank.copy(merchant = k?.name ?: "Uber", domain = bank.domain ?: "uber.com",
+                        category = if (bank.category == Category.Other.name) Category.Transport.name else bank.category))
+                    merge(db.purchases().byId(bank.id)!!.toDomain(), uber.toDomain(), "Uber counts from your CBQ alert")
+                }
+                continue
+            }
+            // A CBQ alert for the same ride, not joined yet.
+            val twin = db.purchases().all().firstOrNull { b ->
+                b.id != u.id && b.kind == "spend" && !fromUber(b) && kotlin.math.abs(b.amount - u.amount) < 0.011 && b.currency == u.currency &&
+                    kotlin.math.abs(b.epochDay - u.epochDay) <= 2 && com.chanuka.tally.domain.CardNames.of(b.merchant)?.name?.startsWith("Uber") == true
+            }
+            if (twin != null) { merge(twin.toDomain(), u.toDomain(), "Uber counts from your CBQ alert"); continue }
+            db.purchases().update(u.copy(needsCheck = true, checkReason = "Uber payments count from your CBQ alerts, and Tally found none for this one"))
+        }
+        prefsSp.edit().putBoolean(KEY_UBER_FIXED, true).apply()
+    }
+
     /** Card payments at an ATM-like place (like "City Exchange Najma") are cash taken out, not spending. */
     private suspend fun cashPlaces() {
         val keep = prefsSp.getStringSet(KEY_CASH_KEEP, emptySet()).orEmpty()
@@ -1136,6 +1178,7 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Once after an update: joins copies already saved before Tally could catch them, so old months are right too. */
     suspend fun cleanUpOnce(): Unit = withContext(Dispatchers.Default) {
+        uberOnce()
         cashPlaces()
         linkRefunds()
         if (prefsSp.getBoolean(KEY_CLEANED, false)) return@withContext
@@ -1194,7 +1237,7 @@ class TallyRepository private constructor(private val context: Context) {
             now[pr.key] = same
         }
         _aiSays.value = now
-        prefsSp.edit().putStringSet(KEY_AI_SAYS, now.entries.takeLast(600).map { "${it.key}=${if (it.value) 1 else 0}" }.toSet()).apply()
+        prefsSp.edit().putStringSet(KEY_AI_SAYS, now.entries.toList().takeLast(600).map { "${it.key}=${if (it.value) 1 else 0}" }.toSet()).apply()
     }
 
     /** Pairs that may be one purchase, for you to merge or keep both. */
@@ -1482,6 +1525,7 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_AI_SAYS = "ai_duplicate_views"
         private const val KEY_BANK_FIXED = "bank_amounts_fixed_1_5"
         private const val KEY_CASH_KEEP = "cash_places_kept"
+        private const val KEY_UBER_FIXED = "uber_from_cbq_1_5"
         /** Changes kept so they can be undone; the payment itself stays in Tally. */
         val SNAPSHOTS = setOf("split", "learned", "corrected", "cash")
         private const val KEY_GOAL_TARGET = "goal_target"

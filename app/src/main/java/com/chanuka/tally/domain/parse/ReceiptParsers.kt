@@ -162,7 +162,11 @@ object ReceiptParsers {
                     val text = newest(email.text)
                     val atm = atmWords.containsMatchIn(text) || cashPlaces.containsMatchIn(m.groupValues[3])
                     return if (atm) ParsedReceipt("ATM withdrawal", amount, cur, Category.Other, findCard(text), isWithdrawal = true)
-                    else ParsedReceipt(tidy(m.groupValues[3]), amount, cur, Category.Other, findCard(text), confident = true)
+                    else {
+                        // "UBR* PENDING.UBER.CO" is Uber: the name you know and its category. The money is taken, whatever "pending" says.
+                        val known = com.chanuka.tally.domain.CardNames.of(m.groupValues[3])
+                        ParsedReceipt(known?.name ?: tidy(m.groupValues[3]), amount, cur, known?.category ?: Category.Other, findCard(text), confident = true)
+                    }
                 }
             }
             // The balance line is taken out first, so its amount is never read as the payment.

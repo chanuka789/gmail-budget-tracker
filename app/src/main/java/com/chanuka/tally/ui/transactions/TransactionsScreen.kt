@@ -249,7 +249,7 @@ fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** "Payment details" pop-up from the design: logo, name, category, amount, date, email brief, actions. */
 @Composable
-private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
+internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
     val c = LocalTallyColors.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()

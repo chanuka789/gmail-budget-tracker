@@ -124,6 +124,22 @@ class ScreenPictures {
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
     }
 
+    @Test fun reviewLight() = shot("2d_review", false, state = withReview) { com.chanuka.tally.ui.transactions.ReviewScreen({}, {}, {}) }
+    @Test fun reviewDark() = shot("2d_review", true, state = withReview) { com.chanuka.tally.ui.transactions.ReviewScreen({}, {}, {}) }
+    @Test fun splitSheet() = shot("2e_split", false, state = sample) {
+        com.chanuka.tally.ui.transactions.SplitSheet(com.chanuka.tally.domain.Purchase(9100, "LuLu Hypermarket", com.chanuka.tally.domain.Category.Groceries, 300.0,
+            java.time.LocalDate.now().minusDays(1), java.time.LocalTime.of(19, 30), sender = "LuLu", summary = "Your receipt")) {}
+    }
+
+    private val withReview get() = sample.let { s ->
+        val unsure = com.chanuka.tally.domain.Purchase(9010, "Patreon", com.chanuka.tally.domain.Category.Subscriptions, 3.98, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(3, 18), sender = "Commercialbank SMS Service", summary = "Debit Card was used for CAD 1.50 at Patreon",
+            needsCheck = true, checkReason = "The amounts didn't match", currency = "CAD", originalAmount = 1.50, domain = "patreon.com")
+        val refund = com.chanuka.tally.domain.Purchase(9011, "Uber", com.chanuka.tally.domain.Category.Transport, -8.95, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(11, 2), sender = "CBQ", summary = "Refund", domain = "uber.com", needsCheck = true, checkReason = "Tally's AI wasn't sure this is a payment")
+        s.copy(isSample = false, purchases = s.purchases + unsure + refund, allPurchases = s.allPurchases + unsure + refund)
+    }
+
     private val withDuplicates get() = sample.let { s ->
         val ride = com.chanuka.tally.domain.Purchase(9001, "Uber", com.chanuka.tally.domain.Category.Transport, 8.95, java.time.LocalDate.now().minusDays(1),
             java.time.LocalTime.of(21, 2), sender = "Uber Receipts", summary = "Your Wednesday evening trip with Uber", domain = "uber.com")

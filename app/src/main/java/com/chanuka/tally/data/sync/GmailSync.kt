@@ -91,6 +91,7 @@ class GmailSync(
             if (items.size >= 20) flush()
             progress(i, todo.size)
             val email = mail.fetch(id)
+            if (fromUber(email.from)) return@forEachIndexed
             val rule: ParsedReceipt? = ReceiptParsers.parse(email)
             var r: ParsedReceipt? = rule
             var domain: String? = null
@@ -167,7 +168,7 @@ class GmailSync(
                 isWithdrawal = found.isWithdrawal,
                 needsCheck = !found.confident,
                 checkReason = why.takeIf { !found.confident },
-                domain = if (kind == "spend") domain ?: ReceiptParsers.merchantSite(email.from, found.merchant) else null,
+                domain = if (kind == "spend") domain ?: com.chanuka.tally.domain.CardNames.of(found.merchant)?.domain ?: ReceiptParsers.merchantSite(email.from, found.merchant) else null,
                 kind = kind,
                 balanceAfter = found.balance,
             )
@@ -186,7 +187,7 @@ class GmailSync(
     }
 
     companion object {
-        private const val SENDERS = "cbq.qa OR cbq.com OR combank.lk OR combank.net OR nationstrust.com OR ntb.lk OR uber.com OR careem.com OR talabat.com OR snoonu.com OR google.com OR ooredoo.qa"
+        private const val SENDERS = "cbq.qa OR cbq.com OR combank.lk OR combank.net OR nationstrust.com OR ntb.lk OR careem.com OR talabat.com OR snoonu.com OR google.com OR ooredoo.qa"
         private const val WORDS = "receipt OR invoice OR payment OR order OR subscription OR charged OR \"card was used\" OR credited OR salary OR transfer OR remittance"
 
         /**
@@ -197,7 +198,10 @@ class GmailSync(
 
         /** Wider than the daily check: any email in the range that talks about paying. */
         /** Gmail tabs and folders that never hold receipts Tally needs. */
-        const val SKIP = "-category:promotions -category:social -in:spam -in:trash"
+        const val SKIP = "-category:promotions -category:social -in:spam -in:trash -from:uber.com"
+
+        /** Uber's own emails are never counted: Uber payments come from the bank's card alert, so they're never counted twice. */
+        fun fromUber(from: String): Boolean = Regex("""(?i)@([\w-]+\.)*uber\.com\b""").containsMatchIn(from)
 
         fun rangeQuery(from: LocalDate, to: LocalDate): String =
             "after:${from.format(day)} before:${to.plusDays(1).format(day)} $SKIP " +

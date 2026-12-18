@@ -185,7 +185,11 @@ object Duplicates {
 
     /** Which record stays: the shop's own email (its name and items) over the bank alert, then the earliest. */
     private fun order(a: Purchase, b: Purchase): kotlin.Pair<Purchase, Purchase> {
-        val score = { p: Purchase -> (if (bankOf(p) == null) 4 else 0) + (if (p.domain != null) 2 else 0) + (if (p.note != null) 1 else 0) }
+        // Uber's own email never wins: Uber payments count from the bank's card alert.
+        val score = { p: Purchase ->
+            if (Regex("(?i)uber\\.com").containsMatchIn(p.fromAddress.orEmpty())) -10
+            else (if (bankOf(p) == null) 4 else 0) + (if (p.domain != null) 2 else 0) + (if (p.note != null) 1 else 0)
+        }
         return when {
             score(a) > score(b) -> a to b
             score(b) > score(a) -> b to a

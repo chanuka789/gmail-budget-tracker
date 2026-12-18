@@ -279,6 +279,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                         },
                         onOpen = { nav.navigate(it) },
                         onAccounts = { nav.navigate("accounts") },
+                        onReview = { nav.navigate("review") },
                     )
                 } }
                 composable(Tab.Transactions.route) { ScreenEntrance {
@@ -292,6 +293,10 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
                 composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
+                composable("review") { ScreenEntrance {
+                    com.chanuka.tally.ui.transactions.ReviewScreen(onBack = { nav.popBackStack() },
+                        onDuplicates = { nav.navigate("duplicates") }, onAccounts = { nav.navigate("accounts") })
+                } }
                 composable("duplicates") { ScreenEntrance { com.chanuka.tally.ui.transactions.DuplicatesScreen(onBack = { nav.popBackStack() }) } }
                 composable("year") { ScreenEntrance { com.chanuka.tally.ui.home.YearScreen(year = period.month.year, onBack = { nav.popBackStack() }) } }
                 composable("places") { ScreenEntrance { com.chanuka.tally.ui.home.PlacesScreen(onBack = { nav.popBackStack() }) } }

@@ -34,6 +34,15 @@ class CbqAndAiCheckTest {
         assertFalse(r.isWithdrawal)
     }
 
+    @Test fun uberPendingIsUberInTransport() {
+        val r = ReceiptParsers.parse(cbq(local))!!
+        assertEquals("Uber", r.merchant)
+        assertEquals(Category.Transport, r.category)
+        assertEquals("uber.com", com.chanuka.tally.domain.CardNames.of("UBR* PENDING.UBER.CO")!!.domain)
+        assertTrue(com.chanuka.tally.data.sync.GmailSync.fromUber("Uber Receipts <noreply@uber.com>"))
+        assertFalse(com.chanuka.tally.data.sync.GmailSync.fromUber(from))
+    }
+
     @Test fun localPaymentWithBalanceLine() {
         val r = ReceiptParsers.parse(cbq(local))!!
         assertEquals(8.95, r.amount, 0.001)

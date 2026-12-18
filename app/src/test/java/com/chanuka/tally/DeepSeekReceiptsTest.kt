@@ -98,7 +98,8 @@ class DeepSeekReceiptsTest {
         val sync = GmailSync(mailOf(SampleReceipts.all.map { it.email }), store, zone, Assistant(fakeDeepSeek))
         val r = sync.runRange(LocalDate.now().minusYears(1), LocalDate.now(), isKnown = { false }, progress = { _, _ -> })
 
-        val receipts = SampleReceipts.all.filter { it.expect.isReceipt }
+        // Uber's own emails are never counted (Uber comes from the CBQ card alert).
+        val receipts = SampleReceipts.all.filter { it.expect.isReceipt && !GmailSync.fromUber(it.email.from) }
         val refunds = SampleReceipts.all.filter { it.expect.refund }
         assertEquals(null, r.aiProblem)
         assertEquals((receipts + refunds).map { "gmail:${it.email.id}" }.toSet(), saved.map { it.sourceKey }.toSet())

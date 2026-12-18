@@ -23,8 +23,11 @@ class DeviceChecks {
 
     private fun shell(cmd: String) = device.executeShellCommand(cmd)
 
+    /** The same switch as Settings > Fingerprint lock. */
+    private fun setLock(on: Boolean) = com.chanuka.tally.data.TallyRepository.get(context).prefsStore.update { it.copy(lock = on) }
+
     @After fun clean() {
-        context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE).edit().putBoolean("lock", false).commit()
+        setLock(false)
         shell("locksettings clear --old 1111")
     }
 
@@ -51,17 +54,17 @@ class DeviceChecks {
 
     @Test fun lockAsksOnOpen() {
         shell("locksettings set-pin 1111")
-        context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE).edit().putBoolean("lock", true).commit()
+        setLock(true)
         assertTrue(MainActivity.canLock(context))
         ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue("Lock screen", device.wait(Until.hasObject(By.text("Tally is locked")), 10_000))
-            assertTrue("Unlock prompt", device.wait(Until.hasObject(By.textContains("Unlock Tally")), 10_000) ||
-                device.wait(Until.hasObject(By.textContains("PIN")), 5_000))
+            // The phone's unlock prompt opens over Tally's lock screen.
+            assertTrue("Unlock prompt", device.wait(Until.hasObject(By.textContains("Unlock Tally")), 15_000))
+            assertTrue("Money hidden", !device.hasObject(By.text("Connect your Gmail")))
         }
     }
 
     @Test fun noLockWithoutPhoneLock() {
-        context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE).edit().putBoolean("lock", true).commit()
+        setLock(true)
         ActivityScenario.launch(MainActivity::class.java).use {
             // The phone has no screen lock, so Tally must open instead of shutting you out.
             assertTrue(device.wait(Until.hasObject(By.text("Connect your Gmail")), 15_000))

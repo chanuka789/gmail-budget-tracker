@@ -203,6 +203,10 @@ class ChatChecks {
         waitFor(hasContentDescription("What it's for"))
         rule.onAllNodes(hasContentDescription("Amount (QAR)")).onFirst().performTextInput("6000")
         tap(hasText("Save goal"))
+        rule.waitUntil(10_000) { repo.goal.value != null }
+        assertEquals(6000.0, repo.goal.value!!.target, 0.001)
+        // Wait for the sheet to close, so the scroll happens on Home and not inside the sheet.
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Save goal"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
         scrollTo(hasText("of QAR 6,000", substring = true))
         waitFor(hasText("of QAR 6,000", substring = true))
     }

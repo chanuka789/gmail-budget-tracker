@@ -96,10 +96,8 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Connections", 1) {
                 Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
                 Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
-                Row(Icons.Outlined.NotificationsNone, "Read payment notifications", if (p.readNotifications && !listenerOn) "Allow access to finish" else "Google Wallet and CBQ only", checked = p.readNotifications) { v ->
-                    set { it.copy(readNotifications = v) }
-                    if (v && !listenerOn) sheet = "listener"
-                }
+                // Payment-notification reading is left out of this build: Google Play Protect blocks installing
+                // apps from outside the Play Store that ask to read notifications.
             }
         }
         item {

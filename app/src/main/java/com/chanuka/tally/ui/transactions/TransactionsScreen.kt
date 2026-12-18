@@ -67,6 +67,7 @@ import com.chanuka.tally.ui.components.enterOnce
 import com.chanuka.tally.ui.components.glass
 import com.chanuka.tally.ui.components.inkColor
 import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.components.shown
 import com.chanuka.tally.ui.components.pressable
 import com.chanuka.tally.ui.components.tileColor
 import com.chanuka.tally.ui.home.PurchaseRow
@@ -152,7 +153,7 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(date.format(dayHeader), style = MaterialTheme.typography.labelMedium, color = c.soft, modifier = Modifier.weight(1f))
-                    Text("QAR " + money(items.filter { !it.isWithdrawal }.sumOf { it.amount }), style = MaterialTheme.typography.labelMedium.merge(Tabular), color = c.soft)
+                    Text(shown(items.filter { !it.isWithdrawal }.sumOf { it.amount }), style = MaterialTheme.typography.labelMedium.merge(Tabular), color = c.soft)
                 }
             }
             item(key = "l-$date") {
@@ -233,7 +234,7 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             else Pill(p.category.label, p.category.inkColor(), background = p.category.tileColor())
             Spacer(Modifier.height(6.dp))
             AmountText(p.amount, size = 46.sp, cents = true)
-            if (p.currency != "QAR") {
+            if (p.currency != com.chanuka.tally.domain.Display.currency) {
                 Text("Charged as ${p.currency} ${"%,.2f".format(p.originalAmount)}", style = MaterialTheme.typography.bodyMedium, color = c.soft)
             }
             Text("${p.date.format(fullDate)} · ${p.time}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)

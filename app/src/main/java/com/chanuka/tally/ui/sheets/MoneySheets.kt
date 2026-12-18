@@ -103,22 +103,24 @@ fun BudgetsSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbar.current
-    val values = remember { Category.entries.associateWith { c -> mutableStateOf(tally.budgets[c]?.let { "%.0f".format(it) } ?: "") } }
+    val cur = com.chanuka.tally.domain.Display.currency
+    // Budgets are kept in QAR and shown in the currency chosen in Settings.
+    val values = remember { Category.entries.associateWith { c -> mutableStateOf(tally.budgets[c]?.let { "%.0f".format(com.chanuka.tally.domain.Display.of(it)) } ?: "") } }
     TallySheet(onDismiss) {
-        SheetTitle("Monthly budgets", "In QAR. Leave a box empty for no budget. You get a heads-up at 80% and 100%.")
+        SheetTitle("Monthly budgets", "In $cur. Leave a box empty for no budget. You get a heads-up at 80% and 100%.")
         Category.entries.forEach { c ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                 CategoryIcon(c, 40.dp)
                 Spacer(Modifier.width(12.dp))
                 Text(c.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 val v = values.getValue(c)
-                TallyField(v.value, { v.value = it }, "QAR", Modifier.width(132.dp), number = true, error = amountError(v.value, parseAmount(v.value)))
+                TallyField(v.value, { v.value = it }, cur, Modifier.width(132.dp), number = true, error = amountError(v.value, parseAmount(v.value)))
             }
         }
         Spacer(Modifier.height(20.dp))
         PrimaryButton("Save budgets", {
             scope.launch {
-                values.forEach { (c, v) -> tally.repo?.setBudget(c, parseAmount(v.value)) }
+                values.forEach { (c, v) -> tally.repo?.setBudget(c, parseAmount(v.value)?.let { it * com.chanuka.tally.domain.Display.qarPer }) }
                 snackbar.showSnackbar("Budgets saved")
             }
             onDismiss()

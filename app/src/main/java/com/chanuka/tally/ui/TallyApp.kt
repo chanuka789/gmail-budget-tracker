@@ -88,7 +88,8 @@ import java.time.YearMonth
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Home("home", "Home", com.chanuka.tally.ui.theme.Lucide.House),
     Transactions("transactions", "Activity", com.chanuka.tally.ui.theme.Lucide.ReceiptText),
-    Subscriptions("subscriptions", "Subscriptions", com.chanuka.tally.ui.theme.Lucide.Repeat2),
+    Chat("chat", "Chat", com.chanuka.tally.ui.theme.Lucide.Sparkles),
+    Subscriptions("subscriptions", "Subs", com.chanuka.tally.ui.theme.Lucide.Repeat2),
     Settings("settings", "Settings", com.chanuka.tally.ui.theme.Lucide.Settings),
 }
 
@@ -101,6 +102,7 @@ val LocalAddSpend = staticCompositionLocalOf<() -> Unit> { {} }
 /** One place to show short messages from any screen. */
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TallyApp() {
     val nav = rememberNavController()
@@ -109,7 +111,9 @@ fun TallyApp() {
     val snackbar = remember { SnackbarHostState() }
     val current = YearMonth.now()
     var period by rememberSaveable(stateSaver = PeriodSaver) { mutableStateOf(Period(current)) }
-    val showBar = Tab.entries.any { it.route == route }
+    // On the chat, the bar steps aside while the keyboard is up, so the message box sits right above it.
+    val keyboard = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    val showBar = Tab.entries.any { it.route == route } && !(route == Tab.Chat.route && keyboard)
 
     // Real receipts from Gmail once connected; sample data until then.
     val context = LocalContext.current
@@ -125,6 +129,7 @@ fun TallyApp() {
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
     val rates by repo.rates.collectAsState()
     val ignoredPairs by repo.ignoredPairs.collectAsState()
+    val goal by repo.goal.collectAsState()
     // Pairing notifications with emails looks at every purchase, so it runs off the main thread
     // and the screens keep their last result until the new one is ready.
     val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<Pair<com.chanuka.tally.domain.Purchase, com.chanuka.tally.domain.Purchase>>(), stored, ignoredPairs) {
@@ -167,9 +172,9 @@ fun TallyApp() {
     }
     val checkNow: () -> Unit = remember { { if (repo.isConnected()) repo.syncSoon() else connect() } }
     LaunchedEffect(Unit) {
-        if (repo.isConnected()) repo.syncSoon() else repo.refreshRatesIfOld()
+        if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates) {
+    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates, goal) {
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
             purchases = matched.first,
@@ -182,6 +187,7 @@ fun TallyApp() {
             deposits = deposits,
             incomes = incomes,
             subscriptions = subscriptions,
+            goal = goal,
             rates = rates,
             repo = repo,
             connectGmail = connect,
@@ -233,6 +239,11 @@ fun TallyApp() {
                 composable(Tab.Transactions.route) { ScreenEntrance {
                     TransactionsScreen(period = period, onPeriod = { period = it })
                 } }
+                composable(Tab.Chat.route) { ScreenEntrance {
+                    com.chanuka.tally.ui.chat.ChatScreen(onOpenSettings = {
+                        nav.navigate(Tab.Settings.route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    })
+                } }
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
                 composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
@@ -272,7 +283,7 @@ private val PeriodSaver = androidx.compose.runtime.saveable.Saver<Period, String
 )
 
 /**
- * The design's dock: a glass capsule with four labelled tabs and a soft peach pill that slides
+ * The design's dock: a glass capsule with five labelled tabs (Chat in the middle) and a soft peach pill that slides
  * to the chosen one, plus the round + button beside it on Home.
  */
 @Composable
@@ -323,7 +334,7 @@ private fun Dock(selected: Int, showAdd: Boolean, onAdd: () -> Unit, onSelect: (
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
-                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                        Icon(tab.icon, contentDescription = if (tab == Tab.Subscriptions) "Subscriptions" else null, tint = tint, modifier = Modifier.size(21.dp))
                         Spacer(Modifier.height(4.dp))
                         Text(tab.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
                     }

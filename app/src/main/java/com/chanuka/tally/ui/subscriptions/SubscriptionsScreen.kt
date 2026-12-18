@@ -40,6 +40,7 @@ import com.chanuka.tally.ui.components.TallyCard
 import com.chanuka.tally.ui.components.ThinDivider
 import com.chanuka.tally.ui.components.enterOnce
 import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.components.shown
 import com.chanuka.tally.ui.theme.LocalTallyColors
 import com.chanuka.tally.ui.theme.Lucide
 import java.time.LocalDate
@@ -74,7 +75,7 @@ fun SubscriptionsScreen() {
             HeroCard(Modifier.enterOnce(1)) {
                 Text("Monthly cost in QAR", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
                 AmountText(monthly, Modifier.padding(top = 2.dp, bottom = 6.dp))
-                Text("QAR ${money(monthly * 12)} per year", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+                Text("${shown(monthly * 12)} per year", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
             }
         }
         if (next != null) {

@@ -27,6 +27,7 @@ data class TallyState(
     val deposits: List<Deposit> = emptyList(),
     val incomes: List<Income> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
+    val goal: com.chanuka.tally.domain.SavingsGoal? = null,
     val rates: Map<String, Double> = emptyMap(),
     /** A notification and an email that may be one payment, waiting for "Same payment?". */
     val duplicates: List<Pair<Purchase, Purchase>> = emptyList(),

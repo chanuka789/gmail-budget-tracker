@@ -19,6 +19,8 @@ data class Prefs(
     val backup: Boolean = false,
     val quietFrom: Int = 22,
     val quietTo: Int = 7,
+    /** The currency every amount is shown in. Amounts are kept in QAR. */
+    val mainCurrency: String = "QAR",
 )
 
 class PrefsStore(context: Context) {
@@ -39,6 +41,7 @@ class PrefsStore(context: Context) {
         backup = sp.getBoolean("backup", false),
         quietFrom = sp.getInt("quietFrom", 22),
         quietTo = sp.getInt("quietTo", 7),
+        mainCurrency = sp.getString("mainCurrency", "QAR") ?: "QAR",
     )
 
     fun update(change: (Prefs) -> Prefs) {
@@ -50,6 +53,7 @@ class PrefsStore(context: Context) {
             .putBoolean("notifyDeposits", p.notifyDeposits).putBoolean("notifySummary", p.notifySummary)
             .putBoolean("lock", p.lock).putBoolean("backup", p.backup)
             .putInt("quietFrom", p.quietFrom).putInt("quietTo", p.quietTo)
+            .putString("mainCurrency", p.mainCurrency)
             .apply()
         _prefs.value = p
     }

@@ -144,7 +144,7 @@ fun DonutChart(totals: List<CategoryTotal>, selected: Int, onSelect: (Int) -> Un
                         style = MaterialTheme.typography.displayLarge.copy(fontSize = (w.value * 0.15f).sp, lineHeight = (w.value * 0.17f).sp, letterSpacing = (-w.value * 0.008f).sp).merge(Tabular),
                         color = c.ink,
                     )
-                    Text("QAR " + money(ct.amount), style = MaterialTheme.typography.labelMedium.copy(fontSize = (w.value * 0.058f).sp), color = c.soft)
+                    Text(com.chanuka.tally.ui.components.shown(ct.amount), style = MaterialTheme.typography.labelMedium.copy(fontSize = (w.value * 0.058f).sp), color = c.soft)
                 }
             }
         }

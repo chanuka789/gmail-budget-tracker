@@ -104,7 +104,14 @@ class TallyRepository private constructor(private val context: Context) {
 
     init {
         scope.launch { ensureCashWallet() }
+        // Every amount is shown in the currency chosen in Settings, with today's rates.
+        scope.launch { combine(prefs, rates) { p, r -> p.mainCurrency to r }.collect { (c, r) -> com.chanuka.tally.domain.Display.set(c, r) } }
+        // DeepSeek's newest Flash model, read from its model list once the key is there.
+        scope.launch { secrets.get(SecretBox.DEEPSEEK_KEY)?.let { com.chanuka.tally.data.ai.DeepSeekModels.refresh(it) } }
     }
+
+    /** Receipts that only come as a PDF are read from pictures of their first pages. */
+    private val pdfPages: suspend (ByteArray) -> List<ByteArray> = { com.chanuka.tally.data.pdf.PdfPages.render(context, it) }
 
     private fun lastSync(): Long? = prefsSp.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0 }
     fun isConnected() = prefsSp.getBoolean(KEY_CONNECTED, false)
@@ -177,7 +184,7 @@ class TallyRepository private constructor(private val context: Context) {
                 onWait = { secs -> _gmail.value = GmailState.Slowing(secs, done, total, added) },
                 onResume = { _gmail.value = GmailState.Checking(done, total, added) },
             )
-            val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value)
+            val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, pdfPages = pdfPages)
                 .run(lastSync(), isKnown = { db.purchases().isKnown(it) }, progress = { d, t ->
                     done = d; total = t
                     if (_gmail.value !is GmailState.Slowing) _gmail.value = GmailState.Checking(d, t, added)
@@ -223,7 +230,7 @@ class TallyRepository private constructor(private val context: Context) {
     fun gmailNote(): String? = prefsSp.getString(KEY_PACE_NOTE, null)
 
     /** The manual scan of older emails: how far it got, and what it found. */
-    data class ScanState(val running: Boolean, val done: Int, val total: Int, val added: Int = 0, val message: String? = null)
+    data class ScanState(val running: Boolean, val done: Int, val total: Int, val added: Int = 0, val message: String? = null, val alreadyRead: Int = 0)
 
     private val _scan = MutableStateFlow<ScanState?>(null)
     val scan: StateFlow<ScanState?> = _scan.asStateFlow()
@@ -234,9 +241,30 @@ class TallyRepository private constructor(private val context: Context) {
      */
     fun scanRange(from: LocalDate, to: LocalDate) {
         if (_scan.value?.running == true) return
+        // Remembered until it finishes, so a scan stopped by Android carries on by itself later.
+        prefsSp.edit().putLong(KEY_SCAN_FROM, from.toEpochDay()).putLong(KEY_SCAN_TO, to.toEpochDay()).apply()
         _scan.value = ScanState(true, 0, 0)
-        scope.launch { gmailJob.withLock { scanLocked(from, to) } }
+        scanJob = scope.launch { gmailJob.withLock { scanLocked(from, to) } }
     }
+
+    private var scanJob: kotlinx.coroutines.Job? = null
+
+    /** The dates of a scan that hasn't finished yet, if there is one. */
+    fun pendingScan(): Pair<LocalDate, LocalDate>? {
+        if (!prefsSp.contains(KEY_SCAN_FROM)) return null
+        return LocalDate.ofEpochDay(prefsSp.getLong(KEY_SCAN_FROM, 0)) to LocalDate.ofEpochDay(prefsSp.getLong(KEY_SCAN_TO, 0))
+    }
+
+    /** Carries on a scan that stopped (the app was closed or Gmail asked for a pause). */
+    fun resumeScan(): Boolean {
+        val (from, to) = pendingScan() ?: return false
+        if (_scan.value?.running == true || !isConnected()) return false
+        scanRange(from, to)
+        return true
+    }
+
+    /** Waits for a running scan, for the background check. */
+    suspend fun awaitScan() { scanJob?.join() }
 
     private suspend fun scanLocked(from: LocalDate, to: LocalDate) {
         run {
@@ -256,26 +284,31 @@ class TallyRepository private constructor(private val context: Context) {
                     val now = _scan.value
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0)
                 })
-                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
-                    .runRange(from, to, isKnown = { db.purchases().isKnown(it) }, progress = { done, total -> _scan.value = ScanState(true, done, total) })
+                var already = 0
+                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300, pdfPages = pdfPages)
+                    .runRange(from, to, isKnown = { db.purchases().isKnown(it).also { k -> if (k) already++ } }, progress = { done, total -> _scan.value = ScanState(true, done, total, alreadyRead = already) })
+                prefsSp.edit().remove(KEY_SCAN_FROM).remove(KEY_SCAN_TO).apply()
                 afterNewPurchases()
                 listeners.forEach { it(result.added) }
                 _scan.value = ScanState(
                     false, result.checked, result.checked, result.added,
                     result.aiProblem ?: when {
+                        result.checked == 0 && result.alreadyRead > 0 -> "All ${result.alreadyRead} payment emails in those dates were already in Tally"
                         result.checked == 0 -> "No payment emails in those dates"
                         result.added == 0 -> "Checked ${result.checked} emails; nothing new to add"
                         else -> "Added ${result.added} ${if (result.added == 1) "purchase" else "purchases"} from ${result.checked} emails"
                     },
+                    alreadyRead = result.alreadyRead,
                 )
                 if (!isConnected()) prefsSp.edit().putBoolean(KEY_CONNECTED, true).apply()
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _scan.value = ScanState(false, 0, 0, message = "The scan stopped when Tally closed. What was found is saved; start it again to carry on.")
+                _scan.value = ScanState(false, 0, 0, message = "The scan stopped when Tally closed. What was found is saved, and Tally carries on by itself the next time it checks Gmail.")
                 throw e
             } catch (_: AuthExpiredException) {
                 _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
             } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
-                _scan.value = ScanState(false, 0, 0, message = "Gmail asked Tally to pause. What was found is saved; start the scan again in a few minutes to carry on.")
+                _scan.value = ScanState(false, 0, 0, message = "Gmail asked Tally to pause. What was found is saved, and Tally carries on by itself in a few minutes.")
+                scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (_scan.value?.running != true) resumeScan() }
             } catch (e: Exception) {
                 _scan.value = ScanState(false, 0, 0, message = com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
             }
@@ -302,7 +335,11 @@ class TallyRepository private constructor(private val context: Context) {
         if (k.isEmpty()) { secrets.put(SecretBox.DEEPSEEK_KEY, null); _ai.value = AiState.NoKey; return null }
         return try {
             if (!Assistant(api).check()) "DeepSeek gave an odd answer. Try again."
-            else { secrets.put(SecretBox.DEEPSEEK_KEY, k); _ai.value = AiState.Ready; null }
+            else {
+                secrets.put(SecretBox.DEEPSEEK_KEY, k); _ai.value = AiState.Ready
+                scope.launch { com.chanuka.tally.data.ai.DeepSeekModels.refresh(k) }
+                null
+            }
         } catch (_: BadKeyException) {
             "DeepSeek didn't accept this key"
         } catch (e: Exception) {
@@ -391,6 +428,38 @@ class TallyRepository private constructor(private val context: Context) {
                 accountId = accountId ?: cashWalletId(), note = note,
             ),
         )
+        afterNewPurchases()
+    }
+
+    /** Changes a payment's details, for the chat. The amount is in [currency] and kept in QAR too. */
+    suspend fun updatePurchase(p: Purchase, merchant: String, amount: Double, currency: String, category: Category, date: LocalDate): Unit = withContext(Dispatchers.Default) {
+        val e = db.purchases().byId(p.id) ?: throw java.io.IOException("That payment isn't in Tally any more")
+        db.purchases().update(e.copy(
+            merchant = merchant, amount = amount, currency = currency, amountQar = Currency.toQar(amount, currency, rates.value),
+            category = category.name, epochDay = date.toEpochDay(), needsCheck = false,
+        ))
+        afterNewPurchases()
+    }
+
+    /**
+     * Splits one payment into parts in different categories, like a supermarket bill that was partly
+     * shopping. The parts are in the payment's own currency and replace it. An ATM withdrawal is
+     * split into cash spends instead.
+     */
+    suspend fun splitPurchase(p: Purchase, parts: List<Pair<Category, Double>>): Unit = withContext(Dispatchers.Default) {
+        if (p.isWithdrawal) { splitWithdrawal(p, parts.map { (c, v) -> c to Currency.toQar(v, p.currency, rates.value) }); return@withContext }
+        val e = db.purchases().byId(p.id) ?: throw java.io.IOException("That payment isn't in Tally any more")
+        val kept = parts.filter { it.second > 0 }
+        if (kept.isEmpty()) return@withContext
+        // The first part keeps the payment itself (and its email), so the next Gmail check doesn't add it again.
+        fun part(c: Category, amount: Double) = e.copy(
+            category = c.name, amount = amount, amountQar = Currency.toQar(amount, e.currency, rates.value), needsCheck = false,
+            note = listOfNotNull(e.note?.takeIf { it.isNotBlank() }, "Part of a split payment").joinToString(" · "),
+        )
+        db.purchases().update(part(kept[0].first, kept[0].second))
+        kept.drop(1).forEachIndexed { i, (c, amount) ->
+            db.purchases().insert(part(c, amount).copy(id = 0, sourceKey = "split:${e.id}:$i:${System.nanoTime()}", linkedKeys = null))
+        }
         afterNewPurchases()
     }
 
@@ -525,6 +594,89 @@ class TallyRepository private constructor(private val context: Context) {
     val dailyHooks = mutableListOf<suspend (Context) -> Unit>()
     suspend fun afterDailyCheck(context: Context) { dailyHooks.forEach { runCatching { it(context) } } }
 
+    // ---- Savings goal and shown currency ----
+
+    private val _goal = MutableStateFlow(loadGoal())
+    val goal: StateFlow<com.chanuka.tally.domain.SavingsGoal?> = _goal.asStateFlow()
+
+    private fun loadGoal(): com.chanuka.tally.domain.SavingsGoal? {
+        if (!prefsSp.contains(KEY_GOAL_TARGET)) return null
+        return com.chanuka.tally.domain.SavingsGoal(
+            name = prefsSp.getString(KEY_GOAL_NAME, "Savings") ?: "Savings",
+            target = Double.fromBits(prefsSp.getLong(KEY_GOAL_TARGET, 0)),
+            start = LocalDate.ofEpochDay(prefsSp.getLong(KEY_GOAL_START, LocalDate.now().toEpochDay())),
+            by = LocalDate.ofEpochDay(prefsSp.getLong(KEY_GOAL_BY, LocalDate.now().plusYears(1).toEpochDay())),
+            startSaved = Double.fromBits(prefsSp.getLong(KEY_GOAL_SAVED, 0)),
+        )
+    }
+
+    fun setGoal(g: com.chanuka.tally.domain.SavingsGoal?) {
+        val e = prefsSp.edit()
+        if (g == null) e.remove(KEY_GOAL_NAME).remove(KEY_GOAL_TARGET).remove(KEY_GOAL_START).remove(KEY_GOAL_BY).remove(KEY_GOAL_SAVED)
+        else e.putString(KEY_GOAL_NAME, g.name).putLong(KEY_GOAL_TARGET, g.target.toRawBits()).putLong(KEY_GOAL_START, g.start.toEpochDay())
+            .putLong(KEY_GOAL_BY, g.by.toEpochDay()).putLong(KEY_GOAL_SAVED, g.startSaved.toRawBits())
+        e.apply()
+        _goal.value = g
+    }
+
+    fun setMainCurrency(code: String) {
+        prefsStore.update { it.copy(mainCurrency = code.trim().uppercase()) }
+        com.chanuka.tally.domain.Display.set(code, rates.value)
+    }
+
+    // ---- The chat ----
+
+    /** The DeepSeek chat. It belongs to the app, so leaving the screen doesn't lose it. */
+    val chat: com.chanuka.tally.data.chat.ChatEngine by lazy {
+        com.chanuka.tally.data.chat.ChatEngine({ secrets.get(SecretBox.DEEPSEEK_KEY)?.let { DeepSeekApi(it) } }, ChatSource())
+    }
+
+    /** Runs a chat message in the app's own scope, so it finishes even if the screen closes. */
+    fun chatSend(text: String, jpegs: List<ByteArray> = emptyList(), files: List<String> = emptyList()) { scope.launch { chat.send(text, jpegs, files) } }
+    fun chatRetry() { scope.launch { chat.retry() } }
+
+    private inner class ChatSource : com.chanuka.tally.data.chat.ChatData {
+        override fun today(): LocalDate = LocalDate.now()
+        override val mainCurrency: String get() = prefs.value.mainCurrency
+        override fun qarPer(currency: String): Double = Currency.toQar(1.0, currency, rates.value)
+        override suspend fun purchases() = db.purchases().all().map { it.toDomain() }
+        override suspend fun budgets() = money.budgets().associate { category(it.category) to it.monthlyLimit }
+        override suspend fun subscriptions() = money.subscriptions().map { it.toDomain(rates.value) }
+        override suspend fun accounts(): List<Pair<Account, Double>> {
+            val all = purchases(); val inc = incomes()
+            return money.accounts().map { it.toDomain() }.map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value) }
+        }
+        override suspend fun incomes() = money.incomes().map { it.toDomain() }
+        override suspend fun goal() = _goal.value
+        override suspend fun addPayment(merchant: String, amount: Double, currency: String, category: Category, date: LocalDate, note: String?) =
+            addManual(merchant, amount, currency, category, date, note, null)
+        override suspend fun updatePayment(p: Purchase, merchant: String, amount: Double, currency: String, category: Category, date: LocalDate) =
+            updatePurchase(p, merchant, amount, currency, category, date)
+        override suspend fun deletePayment(p: Purchase) = deletePurchase(p)
+        override suspend fun splitPayment(p: Purchase, parts: List<Pair<Category, Double>>) = splitPurchase(p, parts)
+        override suspend fun setBudget(category: Category, limitQar: Double?) { this@TallyRepository.setBudget(category, limitQar) }
+        override suspend fun setGoal(goal: com.chanuka.tally.domain.SavingsGoal?) = this@TallyRepository.setGoal(goal)
+        override suspend fun setMainCurrency(code: String) = this@TallyRepository.setMainCurrency(code)
+        override suspend fun checkEmail(): String {
+            if (!isConnected()) return "Gmail isn't connected yet. The user can connect it in Settings."
+            sync()
+            return when (val g = _gmail.value) {
+                is GmailState.Connected -> g.aiProblem?.let { "Checked Gmail. ${g.lastAdded} new payments. DeepSeek problem: $it" }
+                    ?: "Checked Gmail: ${g.lastAdded} new ${if (g.lastAdded == 1) "payment" else "payments"} added"
+                is GmailState.NeedsSignIn -> "Gmail needs the user to sign in again in Settings"
+                is GmailState.Paused -> "Gmail asked Tally to pause; Tally carries on by itself in a few minutes"
+                is GmailState.Error -> "Gmail problem: ${g.message}"
+                else -> "Tally is already checking Gmail"
+            }
+        }
+        override suspend fun scanOlder(from: LocalDate, to: LocalDate): String {
+            if (!isConnected()) return "Gmail isn't connected yet. The user can connect it in Settings."
+            if (_scan.value?.running == true) return "A scan of older emails is already running"
+            scanRange(from, to)
+            return "Started reading payment emails from $from to $to. It runs in the background; the payments show up as they are found."
+        }
+    }
+
     // ---- Budgets, accounts, deposits, income, subscriptions ----
 
     suspend fun setBudget(c: Category, limit: Double?) =
@@ -612,6 +764,13 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_IGNORED = "ignored_subscriptions"
         private const val KEY_PAIRS = "kept_apart_pairs"
         private const val KEY_SENT = "sent_alerts"
+        private const val KEY_SCAN_FROM = "scan_from"
+        private const val KEY_SCAN_TO = "scan_to"
+        private const val KEY_GOAL_NAME = "goal_name"
+        private const val KEY_GOAL_TARGET = "goal_target"
+        private const val KEY_GOAL_START = "goal_start"
+        private const val KEY_GOAL_BY = "goal_by"
+        private const val KEY_GOAL_SAVED = "goal_saved"
         @Volatile private var instance: TallyRepository? = null
         fun get(context: Context) = instance ?: synchronized(this) {
             instance ?: TallyRepository(context.applicationContext).also { instance = it }

@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class BigMailboxOnDevice {
     @Test fun largeMailboxFinishesCalmly() = runBlocking {
-        val pace = GmailPace(gapMillis = 10)
+        val pace = GmailPace(baseGapMillis = 10)
         val pauses = mutableListOf<Long>()
         var refused = 0
         val fetched = HashSet<String>()

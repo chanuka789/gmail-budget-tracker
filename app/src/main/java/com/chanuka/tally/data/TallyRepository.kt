@@ -53,9 +53,10 @@ import java.time.YearMonth
 /** Where Gmail stands, for banners and Settings. */
 sealed interface GmailState {
     data object NotConnected : GmailState
-    data object Checking : GmailState
+    /** Reading Gmail: [done] of [total] emails looked at so far, [added] new payments saved. */
+    data class Checking(val done: Int = 0, val total: Int = 0, val added: Int = 0) : GmailState
     /** Gmail asked Tally to go slower; Tally is pausing [seconds] and then carrying on. */
-    data class Slowing(val seconds: Long) : GmailState
+    data class Slowing(val seconds: Long, val done: Int = 0, val total: Int = 0, val added: Int = 0) : GmailState
     /** Gmail asked Tally to stop for now; Tally tries again by itself in a few minutes. */
     data object Paused : GmailState
     data class Connected(val lastSyncMillis: Long?, val lastAdded: Int, val aiProblem: String? = null) : GmailState
@@ -113,39 +114,90 @@ class TallyRepository private constructor(private val context: Context) {
     /** Only one Gmail job at a time (check or scan), so they never add up past Gmail's speed limit. */
     private val gmailJob = kotlinx.coroutines.sync.Mutex()
 
+    /**
+     * Starts a Gmail check that belongs to the app, not to a screen: leaving the screen, locking the
+     * phone or opening another app doesn't stop it.
+     */
+    fun syncSoon(token: String? = null) { syncJob = scope.launch { sync(token) } }
+
+    private var syncJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Settings > Disconnect Google: stops any Gmail check, tells Google to remove Tally's access,
+     * and forgets the sign-in on this phone. Saved spending, accounts and settings stay.
+     * Connect Gmail afterwards shows Google's account picker again.
+     */
+    suspend fun disconnectGoogle() = withContext(Dispatchers.IO) {
+        syncJob?.cancel()
+        val token = (runCatching { GoogleAuth.authorize(context) }.getOrNull() as? GoogleAuth.Result.Token)?.accessToken
+        if (token != null) {
+            runCatching {
+                val req = okhttp3.Request.Builder().url("https://oauth2.googleapis.com/revoke")
+                    .post(okhttp3.FormBody.Builder().add("token", token).build()).build()
+                com.chanuka.tally.data.net.Net.client(30).newCall(req).execute().close()
+            }
+            GoogleAuth.forget(context, token)
+        }
+        prefsSp.edit().putBoolean(KEY_CONNECTED, false).remove(KEY_LAST_SYNC).apply()
+        _gmail.value = GmailState.NotConnected
+    }
+
     /** Called after the user approves on Google's screen, or on start when already connected. */
     suspend fun sync(token: String? = null) {
         // A check or scan is already reading Gmail: this one isn't needed.
         if (!gmailJob.tryLock()) return
         // Reading and parsing emails never runs on the screen's thread.
-        try { withContext(Dispatchers.Default) { syncLocked(token) } } finally { gmailJob.unlock() }
+        try { withContext(Dispatchers.Default) { syncLocked(token) } } finally {
+            gmailJob.unlock()
+            // If the check was stopped part-way (the app was closed), don't leave "checking" on screen.
+            val g = _gmail.value
+            if (g is GmailState.Checking || g is GmailState.Slowing) {
+                _gmail.value = if (isConnected()) GmailState.Connected(lastSync(), 0) else GmailState.NotConnected
+            }
+        }
     }
 
     private suspend fun syncLocked(token: String?) {
-        _gmail.value = GmailState.Checking
+        _gmail.value = GmailState.Checking()
+        val pace = com.chanuka.tally.data.gmail.GmailPace.shared
+        pace.start(prefsSp.getLong(KEY_PACE, 0L))
+        val started = System.currentTimeMillis()
         val access = token ?: when (val r = GoogleAuth.authorize(context)) {
             is GoogleAuth.Result.Token -> r.accessToken
             is GoogleAuth.Result.NeedsApproval -> { _gmail.value = GmailState.NeedsSignIn(r.intent); return }
             is GoogleAuth.Result.Failed -> { _gmail.value = GmailState.Error(r.message, signInAgain = true); return }
         }
+        var done = 0; var total = 0; var added = 0
         try {
             refreshRatesIfOld()
             val rules = money.rules().associate { it.merchantKey to category(it.category) }
-            val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
-            val client = GmailClient(access, onWait = { secs -> _gmail.value = GmailState.Slowing(secs) })
+            val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L }.also { added += it } }
+            val client = GmailClient(
+                access,
+                onWait = { secs -> _gmail.value = GmailState.Slowing(secs, done, total, added) },
+                onResume = { _gmail.value = GmailState.Checking(done, total, added) },
+            )
             val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value)
-                .run(lastSync(), isKnown = { db.purchases().isKnown(it) })
+                .run(lastSync(), isKnown = { db.purchases().isKnown(it) }, progress = { d, t ->
+                    done = d; total = t
+                    if (_gmail.value !is GmailState.Slowing) _gmail.value = GmailState.Checking(d, t, added)
+                })
             val now = System.currentTimeMillis()
             prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
+            rememberPace(pace, started, result.checked)
             if (result.aiProblem != null) _ai.value = AiState.Problem(result.aiProblem)
             else if (result.askedAi > 0) _ai.value = AiState.Ready
             afterNewPurchases()
             _gmail.value = GmailState.Connected(now, result.added, result.aiProblem)
             listeners.forEach { it(result.added) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Stopped on purpose (the app closed): not a problem to show. What was read is saved.
+            throw e
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
         } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
-            // Everything read so far is saved. Try again quietly in five minutes.
+            // Everything read so far is saved. Try again quietly in five minutes, more slowly.
+            rememberPace(pace, started, done)
             _gmail.value = GmailState.Paused
             scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (_gmail.value == GmailState.Paused) sync() }
         } catch (e: com.chanuka.tally.data.gmail.GmailRefusedException) {
@@ -156,6 +208,19 @@ class TallyRepository private constructor(private val context: Context) {
             _gmail.value = GmailState.Error(com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
         }
     }
+
+    /** Keeps the speed that worked for the next check, and a short note of how this one went. */
+    private fun rememberPace(pace: com.chanuka.tally.data.gmail.GmailPace, started: Long, emails: Int) {
+        val minutes = ((System.currentTimeMillis() - started) / 60_000.0).coerceAtLeast(1.0 / 60)
+        val perMin = (pace.calls / minutes).toInt()
+        prefsSp.edit().putLong(KEY_PACE, pace.nextStart())
+            .putString(KEY_PACE_NOTE, "Last check: $emails emails, ${pace.calls} Gmail requests (about $perMin a minute)" +
+                if (pace.slowDowns > 0) ", Gmail asked to slow down ${pace.slowDowns} ${if (pace.slowDowns == 1) "time" else "times"}." else ".")
+            .apply()
+    }
+
+    /** How the last Gmail check went, for the Gmail sheet. */
+    fun gmailNote(): String? = prefsSp.getString(KEY_PACE_NOTE, null)
 
     /** The manual scan of older emails: how far it got, and what it found. */
     data class ScanState(val running: Boolean, val done: Int, val total: Int, val added: Int = 0, val message: String? = null)
@@ -184,9 +249,12 @@ class TallyRepository private constructor(private val context: Context) {
                 refreshRatesIfOld()
                 val rules = money.rules().associate { it.merchantKey to category(it.category) }
                 val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
-                val client = GmailClient(access, onWait = { secs ->
+                val client = GmailClient(access, onWait = { _ ->
                     val now = _scan.value
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0, message = "Going slower to stay inside Gmail's limit. Still scanning.")
+                }, onResume = {
+                    val now = _scan.value
+                    _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0)
                 })
                 val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
                     .runRange(from, to, isKnown = { db.purchases().isKnown(it) }, progress = { done, total -> _scan.value = ScanState(true, done, total) })
@@ -201,6 +269,9 @@ class TallyRepository private constructor(private val context: Context) {
                     },
                 )
                 if (!isConnected()) prefsSp.edit().putBoolean(KEY_CONNECTED, true).apply()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _scan.value = ScanState(false, 0, 0, message = "The scan stopped when Tally closed. What was found is saved; start it again to carry on.")
+                throw e
             } catch (_: AuthExpiredException) {
                 _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
             } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
@@ -246,8 +317,9 @@ class TallyRepository private constructor(private val context: Context) {
      * Sends Tally's made-up sample emails (never your own) through your DeepSeek key, the same way a real
      * receipt is read, and reports what DeepSeek got right. Null when no key is set.
      */
-    suspend fun testDeepSeek(onResult: (AiTestResult) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        val a = assistant() ?: return@withContext false
+    suspend fun testDeepSeek(api: ChatApi? = null, onResult: (AiTestResult) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        // Only reads: nothing from the test is ever saved.
+        val a = api?.let { Assistant(it) } ?: assistant() ?: return@withContext false
         for (s in com.chanuka.tally.domain.ai.SampleReceipts.all) {
             val result = try {
                 val got = a.readReceipt(s.email)
@@ -535,6 +607,8 @@ class TallyRepository private constructor(private val context: Context) {
     companion object {
         private const val KEY_CONNECTED = "gmail_connected"
         private const val KEY_LAST_SYNC = "gmail_last_sync"
+        private const val KEY_PACE = "gmail_pace_ms"
+        private const val KEY_PACE_NOTE = "gmail_pace_note"
         private const val KEY_IGNORED = "ignored_subscriptions"
         private const val KEY_PAIRS = "kept_apart_pairs"
         private const val KEY_SENT = "sent_alerts"

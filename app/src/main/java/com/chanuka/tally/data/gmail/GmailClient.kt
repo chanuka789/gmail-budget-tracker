@@ -74,6 +74,8 @@ class GmailClient(
     private val pace: GmailPace = GmailPace.shared,
     /** Called when Gmail asks Tally to wait, with how many seconds. */
     private val onWait: (Long) -> Unit = {},
+    /** Called when the wait is over and reading carries on. */
+    private val onResume: () -> Unit = {},
 ) : MailSource {
 
     override suspend fun search(query: String, max: Int): List<String> = withContext(Dispatchers.IO) {
@@ -114,7 +116,8 @@ class GmailClient(
     )
 
     /** One Gmail call: paced, and repeated after a pause when Gmail asks Tally to slow down. */
-    private suspend fun get(url: String): JsonObject = withGmailRetry(onWait) { pace.call { getOnce(url) } }
+    private suspend fun get(url: String): JsonObject =
+        withGmailRetry(onWait = { pace.slowDown(); onWait(it) }, onResume = onResume) { pace.call { getOnce(url) } }
 
     private suspend fun getOnce(url: String): JsonObject = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").build()

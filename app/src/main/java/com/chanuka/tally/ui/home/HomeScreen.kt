@@ -434,10 +434,10 @@ private fun GmailBanner(tally: TallyState, onScan: () -> Unit) {
             "Tally finds your receipts there. It can only read your emails, never send or change them.",
             BannerKind.Info, action = "Connect Gmail", onAction = tally.connectGmail,
         )
-        is GmailState.Checking -> TallyBanner("Checking your receipts", "This can take a minute the first time.", BannerKind.Info)
+        is GmailState.Checking -> TallyBanner("Checking your receipts", checkingLine(g.done, g.total, g.added), BannerKind.Info)
         is GmailState.Slowing -> TallyBanner(
             "Still checking, a little slower",
-            "Gmail limits how fast apps can read. Tally is pausing ${g.seconds} seconds, then carrying on. Nothing is lost.",
+            "Gmail limits how fast apps can read, so Tally waits ${g.seconds} seconds and carries on. " + checkingLine(g.done, g.total, g.added),
             BannerKind.Info,
         )
         is GmailState.Paused -> TallyBanner(
@@ -475,8 +475,8 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
     val g = tally.gmail
     val (title, line) = when (g) {
         is GmailState.NotConnected -> "Not connected" to "Connect Gmail so Tally can find your receipts. It only reads; it never sends, deletes or changes mail."
-        is GmailState.Checking -> "Checking now" to "Tally is reading your newest receipts."
-        is GmailState.Slowing -> "Still checking, a little slower" to "Gmail limits how fast apps can read. Tally is pausing ${g.seconds} seconds, then carrying on."
+        is GmailState.Checking -> "Checking now" to checkingLine(g.done, g.total, g.added)
+        is GmailState.Slowing -> "Still checking, a little slower" to "Gmail limits how fast apps can read, so Tally waits ${g.seconds} seconds and carries on. " + checkingLine(g.done, g.total, g.added)
         is GmailState.Paused -> "Paused for a few minutes" to "Gmail asked Tally to wait. Everything found so far is saved, and Tally tries again by itself in 5 minutes."
         is GmailState.NeedsSignIn -> "Sign-in needed" to "Google asked you to sign in again before Tally can read new receipts."
         is GmailState.Error -> "Couldn't check Gmail" to g.message
@@ -489,6 +489,9 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
                 title, subtitle = line, subtitleColor = if (g is GmailState.Error || g is GmailState.NeedsSignIn) c.accent else null,
                 leading = { com.chanuka.tally.ui.components.IconTile(if (g is GmailState.Connected) Lucide.Mail else Lucide.MailX) },
             )
+        }
+        tally.repo?.gmailNote()?.let { note ->
+            Text(note, style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp))
         }
         Spacer(Modifier.height(18.dp))
         when (g) {
@@ -512,6 +515,12 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
         }
     }
 }
+
+/** "Read 120 of 480 emails · 12 new payments so far", or a short line before the count is known. */
+internal fun checkingLine(done: Int, total: Int, added: Int): String =
+    if (total == 0) "Finding your receipt emails. You can leave the app; it carries on."
+    else "Read $done of $total emails" + (if (added > 0) " · $added new ${if (added == 1) "payment" else "payments"} so far." else ".") +
+        " You can leave the app; it carries on."
 
 /** Gmail is connected, even if the last check failed or is still running. */
 internal fun gmailLinked(g: GmailState): Boolean =

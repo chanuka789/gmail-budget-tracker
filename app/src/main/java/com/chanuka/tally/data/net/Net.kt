@@ -98,6 +98,8 @@ object Net {
             "A secure connection to $what failed. If a VPN or firewall app checks traffic, allow Tally in it, then try again."
         is java.net.ConnectException, is java.net.NoRouteToHostException ->
             "Tally couldn't connect to $what. Check your connection and try again."
-        else -> e.message ?: "Couldn't reach $what"
+        // Tally's own plain messages pass through; anything technical becomes a plain sentence.
+        else -> e.message?.takeIf { it.startsWith("Your ") || it.startsWith("Tally ") || it.startsWith("Gmail ") || it.startsWith("DeepSeek ") }
+            ?: "$what didn't answer properly just now. Tally tries again on its own, or you can try again in a minute."
     }
 }

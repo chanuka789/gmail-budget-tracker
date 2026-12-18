@@ -37,9 +37,12 @@ class GmailSync(
     private val maxAiCalls: Int = 60,
 ) {
     /** The regular check. Emails already in Tally are skipped, so only new ones are read. */
-    suspend fun run(lastSyncMillis: Long?, max: Int = 500, isKnown: suspend (String) -> Boolean = { false }): SyncResult {
+    suspend fun run(
+        lastSyncMillis: Long?, max: Int = 500, isKnown: suspend (String) -> Boolean = { false },
+        progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): SyncResult {
         val ids = mail.search(query(lastSyncMillis), max)
-        return readAll(ids, forceAi = false, isKnown = isKnown) { _, _ -> }
+        return readAll(ids, forceAi = false, isKnown = isKnown, progress = progress)
     }
 
     /**
@@ -85,6 +88,8 @@ class GmailSync(
                     else if (v.notSpending) r = null
                     // DeepSeek's answer couldn't be read: keep only what a fixed reader was sure about.
                     else if (r?.confident != true) r = null
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: BadKeyException) {
                     aiProblem = "DeepSeek didn't accept your key"
                 } catch (e: Exception) {

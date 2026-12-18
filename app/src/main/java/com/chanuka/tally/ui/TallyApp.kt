@@ -148,7 +148,7 @@ fun TallyApp() {
     val scope = rememberCoroutineScope()
     val approval = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         when (val r = GoogleAuth.fromIntent(context, res.data)) {
-            is GoogleAuth.Result.Token -> scope.launch { repo.sync(r.accessToken) }
+            is GoogleAuth.Result.Token -> repo.syncSoon(r.accessToken)
             is GoogleAuth.Result.Failed -> scope.launch { snackbar.showSnackbar(r.message) }
             is GoogleAuth.Result.NeedsApproval -> Unit
         }
@@ -157,7 +157,7 @@ fun TallyApp() {
         {
           scope.launch {
             when (val r = GoogleAuth.authorize(context)) {
-                is GoogleAuth.Result.Token -> repo.sync(r.accessToken)
+                is GoogleAuth.Result.Token -> repo.syncSoon(r.accessToken)
                 is GoogleAuth.Result.NeedsApproval -> approval.launch(IntentSenderRequest.Builder(r.intent.intentSender).build())
                 is GoogleAuth.Result.Failed -> snackbar.showSnackbar(r.message)
             }
@@ -165,9 +165,9 @@ fun TallyApp() {
           Unit
         }
     }
-    val checkNow: () -> Unit = remember { { if (repo.isConnected()) scope.launch { repo.sync() } else connect() } }
+    val checkNow: () -> Unit = remember { { if (repo.isConnected()) repo.syncSoon() else connect() } }
     LaunchedEffect(Unit) {
-        if (repo.isConnected()) repo.sync() else repo.refreshRatesIfOld()
+        if (repo.isConnected()) repo.syncSoon() else repo.refreshRatesIfOld()
     }
     val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates) {
         TallyState(

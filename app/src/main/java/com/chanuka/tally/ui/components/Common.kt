@@ -174,7 +174,7 @@ fun ListCard(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.
     Column(modifier.fillMaxWidth().glass(shape).padding(horizontal = 15.dp, vertical = 3.dp), content = content)
 }
 
-/** Big hero card with the silk ribbon behind its content. */
+/** Big hero card: frosted glass with a soft light from the left (the ribbon artwork is gone in 1.2.2). */
 @Composable
 fun HeroCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalTallyColors.current
@@ -185,7 +185,6 @@ fun HeroCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
             .clip(Tally.CardShape)
             .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = if (c.isDark) 0.04f else 0.30f), Color.Transparent))),
     ) {
-        SilkWave(Modifier.matchParentSize())
         Column(Modifier.padding(19.dp), content = content)
     }
 }

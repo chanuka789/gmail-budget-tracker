@@ -123,6 +123,19 @@ class FlowChecks {
         }
     }
 
+    /** Test DeepSeek only reads its made-up emails: it never adds a payment. */
+    @Test fun testDeepSeekSavesNothing() = kotlinx.coroutines.runBlocking {
+        val repo = com.chanuka.tally.data.TallyRepository.get(context)
+        val before = TallyDatabase.get(context).purchases().all().size
+        var results = 0
+        val fake = com.chanuka.tally.data.ai.ChatApi { _, _ ->
+            """{"is_receipt": true, "merchant": "Carrefour", "amount": 245.75, "currency": "QAR", "category": "Groceries", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "", "domain": ""}"""
+        }
+        repo.testDeepSeek(fake) { results++ }
+        org.junit.Assert.assertEquals(com.chanuka.tally.domain.ai.SampleReceipts.all.size, results)
+        org.junit.Assert.assertEquals(before, TallyDatabase.get(context).purchases().all().size)
+    }
+
     @Test fun homePeriodAndYearView() {
         tapText("Year")
         tapText("Month")

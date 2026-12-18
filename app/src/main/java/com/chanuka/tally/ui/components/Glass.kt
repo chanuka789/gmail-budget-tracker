@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,49 +53,114 @@ fun Modifier.glass(shape: Shape, strong: Boolean = false, edge: Dp = 1.dp, eleva
         .border(edge, Brush.verticalGradient(listOf(c.cardEdge, c.cardEdge.copy(alpha = c.cardEdge.alpha * 0.55f))), shape)
 }
 
-/** Page behind every screen: warm off-white with three soft colour washes and a faint silk ribbon at the top.
- * Everything here is drawn once into a picture and reused, so scrolling never redraws it. */
+/**
+ * Page behind every screen, in the style of a calm assistant home screen: clean off-white, with soft
+ * glows in Tally's own warm orange that rise from the bottom and slowly drift and fade into each other.
+ * Only colour moves, no shapes. On Android 13 and newer one GPU shader draws it (with a fine grain so
+ * the gradient never shows bands); older phones get the same look from plain radial gradients.
+ * Time is read only while drawing, so the glow never redraws anything else. It stops when Tally is
+ * in the background, and stays still when the phone asks for less motion.
+ */
 @Composable
 fun GlassBackground(modifier: Modifier = Modifier) {
     val c = LocalTallyColors.current
-    val stops = remember(c) { waveBrushColors(c).toTypedArray() }
+    val reduce = LocalReduceMotion.current
+    val seconds = remember { androidx.compose.runtime.mutableFloatStateOf(17f) }
+    if (!reduce) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            // An "infinite animation" frame loop: tests and tools that pause endless animations can pause it too.
+            val start = androidx.compose.animation.core.withInfiniteAnimationFrameNanos { it }
+            while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now -> seconds.floatValue = 17f + (now - start) / 1_000_000_000f }
+        }
+    }
+    val warm = if (c.isDark) Color(0xFFB85A33) else Color(0xFFF2A27E)
+    val peach = if (c.isDark) Color(0xFF8E3F22) else Color(0xFFF7C7AE)
+    val amber = if (c.isDark) Color(0xFF9A5A2A) else Color(0xFFF5D3B8)
+    val strength = if (c.isDark) 0.55f else 0.85f
     Spacer(
         modifier
             .fillMaxSize()
             .background(c.page)
             .drawWithCache {
                 val w = size.width; val h = size.height
-                // A small picture, scaled up: soft like the design's blur, and cheap to draw.
-                val scale = 0.25f
-                val bw = (w * scale).toInt().coerceAtLeast(1); val bh = (h * scale).toInt().coerceAtLeast(1)
-                val picture = ImageBitmap(bw, bh)
-                val canvas = androidx.compose.ui.graphics.Canvas(picture)
-                CanvasDrawScope().draw(this, layoutDirection, canvas, Size(bw.toFloat(), bh.toFloat())) {
-                    val sw = size.width; val sh = size.height
-                    drawRect(Brush.linearGradient(
-                        if (c.isDark) listOf(c.page, c.page, c.page) else listOf(Color(0xFFFFFDFB), Color(0xFFF8F6F2), Color(0xFFFFFDFB)),
-                        start = Offset.Zero, end = Offset(sw, sh),
-                    ))
-                    fun wash(cx: Float, cy: Float, rx: Float, ry: Float, color: Color) {
-                        withTransform({ translate(cx, cy); scale(rx / ry, 1f, Offset.Zero) }) {
-                            drawCircle(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset.Zero, radius = ry), radius = ry, center = Offset.Zero)
-                        }
-                    }
-                    wash(sw * 1.00f, sh * 0.17f, sw * 0.80f, sh * 0.33f, c.glowA)
-                    wash(sw * -0.08f, sh * 0.43f, sw * 0.80f, sh * 0.45f, c.glowB)
-                    wash(sw * 1.00f, sh * 0.78f, sw * 0.70f, sh * 0.36f, c.glowC)
-                    // The big ribbon in the top right, tilted like the design.
-                    val rw = sw * 1.52f; val rh = 470.dp.toPx() * scale
-                    val left = sw - rw + sw * 0.15f; val top = -55.dp.toPx() * scale
-                    withTransform({ rotate(-19f, Offset(left + rw / 2, top + rh / 2)); translate(left, top) }) {
-                        drawSilk(Size(rw, rh), stops, alpha = 0.22f)
-                    }
-                }
+                // If the GPU shader can't be made on this phone, the gradient version is used instead.
+                val shader = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { GlowShader.create(c.page, warm, peach, amber, strength) }.getOrNull() else null
+                val brush = shader?.let { androidx.compose.ui.graphics.ShaderBrush(it) }
                 onDrawBehind {
-                    drawImage(picture, dstSize = androidx.compose.ui.unit.IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Low)
+                    val t = seconds.floatValue
+                    if (shader != null && brush != null && android.os.Build.VERSION.SDK_INT >= 33) {
+                        GlowShader.update(shader, w, h, t)
+                        drawRect(brush)
+                    } else {
+                        // Same three glows, from gradients: cheap on any phone.
+                        fun glow(color: Color, cx: Float, cy: Float, r: Float, a: Float) =
+                            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), color.copy(alpha = 0f)), Offset(cx, cy), r), r, Offset(cx, cy))
+                        val wave = { speed: Float, phase: Float -> kotlin.math.sin(t * speed + phase) }
+                        glow(warm, w * (0.25f + 0.10f * wave(0.11f, 0f)), h * (1.02f + 0.03f * wave(0.07f, 1f)), w * 0.95f, 0.55f * strength)
+                        glow(peach, w * (0.80f + 0.10f * wave(0.09f, 2f)), h * (0.98f + 0.04f * wave(0.06f, 3f)), w * 0.85f, 0.50f * strength)
+                        glow(amber, w * (0.50f + 0.15f * wave(0.05f, 4f)), h * (0.90f + 0.05f * wave(0.08f, 5f)), w * 0.70f, (0.30f + 0.12f * wave(0.13f, 0.5f)) * strength)
+                    }
                 }
             },
     )
+}
+
+/** The glow as a GPU shader (Android 13+). Kept apart so older phones never load it. */
+@androidx.annotation.RequiresApi(33)
+internal object GlowShader {
+    private const val SRC = """
+        uniform float2 size;
+        uniform float time;
+        layout(color) uniform half4 base;
+        layout(color) uniform half4 warm;
+        layout(color) uniform half4 peach;
+        layout(color) uniform half4 amber;
+        uniform float strength;
+
+        float blob(float2 p, float2 c, float r) {
+            float d = length((p - c) / r);
+            return exp(-d * d * 2.2);
+        }
+        float hash(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+
+        half4 main(float2 xy) {
+            float2 uv = xy / size;
+            float2 p = float2(uv.x * (size.x / size.y), uv.y);
+            float ar = size.x / size.y;
+            float t = time;
+            // Three warm glows that rise from the bottom and slowly drift, breathe and blend.
+            float2 c1 = float2(ar * (0.25 + 0.12 * sin(t * 0.110)),        1.05 + 0.05 * sin(t * 0.070 + 1.0));
+            float2 c2 = float2(ar * (0.80 + 0.12 * sin(t * 0.090 + 2.0)),  1.00 + 0.06 * sin(t * 0.060 + 3.0));
+            float2 c3 = float2(ar * (0.50 + 0.18 * sin(t * 0.050 + 4.0)),  0.92 + 0.06 * sin(t * 0.080 + 5.0));
+            float b1 = blob(p, c1, 0.55 + 0.04 * sin(t * 0.13));
+            float b2 = blob(p, c2, 0.50 + 0.04 * sin(t * 0.11 + 1.7));
+            float b3 = blob(p, c3, 0.42 + 0.05 * sin(t * 0.17 + 0.6)) * (0.75 + 0.25 * sin(t * 0.21 + 2.4));
+            // A gentle wash fading up from the very bottom keeps the glow anchored there.
+            float wash = smoothstep(0.55, 1.05, uv.y) * 0.35;
+            half3 col = base.rgb;
+            col = mix(col, warm.rgb,  half(clamp(b1 * 0.70 * strength, 0.0, 1.0)));
+            col = mix(col, peach.rgb, half(clamp(b2 * 0.65 * strength, 0.0, 1.0)));
+            col = mix(col, amber.rgb, half(clamp(b3 * 0.55 * strength, 0.0, 1.0)));
+            col = mix(col, peach.rgb, half(wash * strength));
+            // A grain of one shade hides any banding in the soft gradient.
+            col += half((hash(xy + fract(t)) - 0.5) / 255.0);
+            return half4(col, 1.0);
+        }
+    """
+
+    fun create(base: Color, warm: Color, peach: Color, amber: Color, strength: Float): android.graphics.RuntimeShader =
+        android.graphics.RuntimeShader(SRC).apply {
+            setColorUniform("base", base.toArgb())
+            setColorUniform("warm", warm.toArgb())
+            setColorUniform("peach", peach.toArgb())
+            setColorUniform("amber", amber.toArgb())
+            setFloatUniform("strength", strength)
+        }
+
+    fun update(shader: android.graphics.RuntimeShader, w: Float, h: Float, t: Float) {
+        shader.setFloatUniform("size", w, h)
+        shader.setFloatUniform("time", t)
+    }
 }
 
 /** Stops of the ribbon's colour, from the design. */

@@ -91,7 +91,7 @@ object BackupCrypto {
         if (sealed.size < 34 || !sealed.copyOfRange(0, 6).contentEquals(MAGIC)) throw IOException("This isn't a Tally backup")
         val salt = sealed.copyOfRange(6, 22); val iv = sealed.copyOfRange(22, 34)
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(phrase, salt), GCMParameterSpec(128, iv)) }
-        return try { c.doFinal(sealed, 34, sealed.size - 34) } catch (_: Exception) { throw IOException("That backup phrase doesn't open this backup") }
+        return try { c.doFinal(sealed, 34, sealed.size - 34) } catch (_: Exception) { throw WrongPhraseException() }
     }
 }
 

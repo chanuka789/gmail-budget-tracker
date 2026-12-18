@@ -62,6 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -387,7 +390,8 @@ private fun Dock(selected: Int, showAdd: Boolean, onAdd: () -> Unit, onSelect: (
                     val isSelected = i == selected
                     val tint by androidx.compose.animation.animateColorAsState(if (isSelected) c.navActiveInk else c.soft, tween(220), label = "tab")
                     Column(
-                        Modifier.width(itemWidth).fillMaxHeight().clip(RoundedCornerShape(32.dp)).pressable { onSelect(tab) },
+                        Modifier.width(itemWidth).fillMaxHeight().clip(RoundedCornerShape(32.dp)).pressable { onSelect(tab) }
+                            .then(Modifier.semantics { role = androidx.compose.ui.semantics.Role.Tab; selected = isSelected }),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {

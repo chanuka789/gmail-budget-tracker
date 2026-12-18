@@ -122,6 +122,16 @@ class ChatChecks {
         catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
     }
 
+    /** Which dock tab is marked as open, with the screen's text when it isn't the one expected. */
+    private fun assertSelected(label: String) {
+        val sel = androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Selected, true)
+        try { rule.waitUntil(5_000) { rule.onAllNodes(hasText(label) and sel).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val open = rule.onAllNodes(sel).fetchSemanticsNodes().flatMap { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }.orEmpty().map { it.text } }
+            throw AssertionError("Expected the $label tab, but the open tab is $open. Screen: ${screenText()}", e)
+        }
+    }
+
     private fun screenText(): String = runCatching {
         rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
             val out = mutableListOf<String>()
@@ -268,7 +278,9 @@ class ChatChecks {
         tap(hasText("Show amounts in"))
         tap(hasText("USD"))
         waitFor(hasText("Show amounts in"))
+        assertSelected("Settings")
         tab("Home")
+        assertSelected("Home")
         waitFor(hasText("USD", substring = true), 20_000)
     }
 }

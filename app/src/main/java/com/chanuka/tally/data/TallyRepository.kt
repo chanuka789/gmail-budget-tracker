@@ -40,10 +40,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -90,12 +92,13 @@ class TallyRepository private constructor(private val context: Context) {
         .map { list -> list.associate { it.code to it.toQar } }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    val purchases: Flow<List<Purchase>> = db.purchases().observeAll().map { list -> list.map { it.toDomain() } }
-    val budgets: Flow<Map<Category, Double>> = money.observeBudgets().map { l -> l.associate { category(it.category) to it.monthlyLimit } }
-    val accounts: Flow<List<Account>> = money.observeAccounts().map { l -> l.map { it.toDomain() } }
-    val deposits: Flow<List<Deposit>> = money.observeDeposits().map { l -> l.map { it.toDomain() } }
-    val incomes: Flow<List<Income>> = money.observeIncomes().map { l -> l.map { it.toDomain() } }
-    val subscriptions: Flow<List<Subscription>> = combine(money.observeSubscriptions(), rates) { l, r -> l.map { it.toDomain(r) } }
+    // Turning database rows into what the screens show happens off the screen's thread.
+    val purchases: Flow<List<Purchase>> = db.purchases().observeAll().map { list -> list.map { it.toDomain() } }.flowOn(Dispatchers.Default)
+    val budgets: Flow<Map<Category, Double>> = money.observeBudgets().map { l -> l.associate { category(it.category) to it.monthlyLimit } }.flowOn(Dispatchers.Default)
+    val accounts: Flow<List<Account>> = money.observeAccounts().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
+    val deposits: Flow<List<Deposit>> = money.observeDeposits().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
+    val incomes: Flow<List<Income>> = money.observeIncomes().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
+    val subscriptions: Flow<List<Subscription>> = combine(money.observeSubscriptions(), rates) { l, r -> l.map { it.toDomain(r) } }.flowOn(Dispatchers.Default)
     fun summary(month: YearMonth): Flow<String?> = money.observeSummary(month.toString()).map { it?.text }
 
     init {
@@ -114,7 +117,8 @@ class TallyRepository private constructor(private val context: Context) {
     suspend fun sync(token: String? = null) {
         // A check or scan is already reading Gmail: this one isn't needed.
         if (!gmailJob.tryLock()) return
-        try { syncLocked(token) } finally { gmailJob.unlock() }
+        // Reading and parsing emails never runs on the screen's thread.
+        try { withContext(Dispatchers.Default) { syncLocked(token) } } finally { gmailJob.unlock() }
     }
 
     private suspend fun syncLocked(token: String?) {
@@ -210,7 +214,7 @@ class TallyRepository private constructor(private val context: Context) {
     fun clearScan() { if (_scan.value?.running != true) _scan.value = null }
 
     /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
-    suspend fun afterNewPurchases() {
+    suspend fun afterNewPurchases(): Unit = withContext(Dispatchers.Default) {
         dedupe()
         detectSubscriptions()
         if (prefs.value.monthlySummary) writeSummary(YearMonth.now().minusMonths(1), onlyIfMissing = true)
@@ -267,15 +271,15 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
-    suspend fun markChecked(p: Purchase) { db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(needsCheck = false)) } }
+    suspend fun markChecked(p: Purchase): Unit = withContext(Dispatchers.Default) { db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(needsCheck = false)) } }
 
-    suspend fun deletePurchase(p: Purchase) { db.purchases().byId(p.id)?.let { db.purchases().delete(it) } }
+    suspend fun deletePurchase(p: Purchase): Unit = withContext(Dispatchers.Default) { db.purchases().byId(p.id)?.let { db.purchases().delete(it) } }
 
     /** Cash or any manual spend. Cash comes out of the cash wallet. */
     suspend fun addManual(
         merchant: String, amount: Double, currency: String, category: Category, date: LocalDate,
         note: String?, accountId: Long?,
-    ) {
+    ): Unit = withContext(Dispatchers.Default) {
         val now = LocalTime.now()
         db.purchases().insert(
             PurchaseEntity(
@@ -291,7 +295,7 @@ class TallyRepository private constructor(private val context: Context) {
     }
 
     /** Splits an ATM withdrawal into what the cash was spent on. Each part becomes a cash spend. */
-    suspend fun splitWithdrawal(w: Purchase, parts: List<Pair<Category, Double>>) {
+    suspend fun splitWithdrawal(w: Purchase, parts: List<Pair<Category, Double>>): Unit = withContext(Dispatchers.Default) {
         val cash = cashWalletId()
         parts.filter { it.second > 0 }.forEachIndexed { i, (c, amount) ->
             db.purchases().insert(
@@ -365,7 +369,7 @@ class TallyRepository private constructor(private val context: Context) {
      * Joins a notification and an email that are one payment. Clear matches are joined at once.
      * Unsure ones are asked to DeepSeek when "Help with unsure matches" is on; otherwise they wait for you.
      */
-    suspend fun dedupe() {
+    suspend fun dedupe(): Unit = withContext(Dispatchers.Default) {
         val recent = db.purchases().between(LocalDate.now().minusDays(10).toEpochDay(), LocalDate.now().plusDays(1).toEpochDay()).map { it.toDomain() }
         val pairs = com.chanuka.tally.domain.Matcher.pairs(recent, _ignoredPairs.value)
         val a = if (prefs.value.smartMatch) assistant() else null

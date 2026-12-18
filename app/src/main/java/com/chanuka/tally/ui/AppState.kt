@@ -36,14 +36,16 @@ data class TallyState(
     val repo: TallyRepository? = null,
 ) {
     val today: LocalDate get() = LocalDate.now()
-    val unsure: List<Purchase> get() = if (isSample) emptyList() else purchases.filter { it.needsCheck }
+    val unsure: List<Purchase> by lazy { if (isSample) emptyList() else purchases.filter { it.needsCheck } }
 
-    fun balance(a: Account): Double = Money.balance(a, purchases, incomes, rates, today)
+    private val balances = HashMap<Account, Double>()
+    /** Worked out once per account for this state, not on every redraw. */
+    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, purchases, incomes, rates, today) } }
     fun inQar(amount: Double, currency: String): Double = com.chanuka.tally.domain.Currency.toQar(amount, currency, rates)
 
     /** Everything you have: accounts plus deposits, in QAR. */
-    val netWorthQar: Double
-        get() = accounts.sumOf { inQar(balance(it), it.currency) } + deposits.sumOf { inQar(it.principal + Money.interestTo(it, today), it.currency) }
+    val netWorthQar: Double by lazy { accounts.sumOf { inQar(balance(it), it.currency) } + deposits.sumOf { inQar(it.principal + Money.interestTo(it, today), it.currency) } }
 }
 
-val LocalTally = staticCompositionLocalOf { TallyState() }
+/** Only the parts of the screen that read it redraw when it changes. */
+val LocalTally = androidx.compose.runtime.compositionLocalOf { TallyState() }

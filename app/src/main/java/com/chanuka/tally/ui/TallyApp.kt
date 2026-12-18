@@ -63,12 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import com.chanuka.tally.ui.components.GlassBackground
+import com.chanuka.tally.ui.components.ScreenEntrance
 import com.chanuka.tally.ui.components.glass
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -129,10 +125,16 @@ fun TallyApp() {
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
     val rates by repo.rates.collectAsState()
     val ignoredPairs by repo.ignoredPairs.collectAsState()
-    val pending = remember(stored, ignoredPairs) {
-        com.chanuka.tally.domain.Matcher.pairs(stored, ignoredPairs)
-            .filter { it.third == com.chanuka.tally.domain.Match.Maybe }
-            .map { it.first to it.second }
+    // Pairing notifications with emails looks at every purchase, so it runs off the main thread
+    // and the screens keep their last result until the new one is ready.
+    val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<Pair<com.chanuka.tally.domain.Purchase, com.chanuka.tally.domain.Purchase>>(), stored, ignoredPairs) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val pending = com.chanuka.tally.domain.Matcher.pairs(stored, ignoredPairs)
+                .filter { it.third == com.chanuka.tally.domain.Match.Maybe }
+                .map { it.first to it.second }
+            val hidden = pending.mapTo(HashSet()) { it.first.id }
+            stored.filter { it.id !in hidden } to pending
+        }
     }
     // Ask once for permission to send notifications (Android 13 and newer), after Gmail is connected.
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -151,41 +153,47 @@ fun TallyApp() {
             is GoogleAuth.Result.NeedsApproval -> Unit
         }
     }
-    val connect: () -> Unit = {
-        scope.launch {
+    val connect: () -> Unit = remember {
+        {
+          scope.launch {
             when (val r = GoogleAuth.authorize(context)) {
                 is GoogleAuth.Result.Token -> repo.sync(r.accessToken)
                 is GoogleAuth.Result.NeedsApproval -> approval.launch(IntentSenderRequest.Builder(r.intent.intentSender).build())
                 is GoogleAuth.Result.Failed -> snackbar.showSnackbar(r.message)
             }
+          }
+          Unit
         }
     }
+    val checkNow: () -> Unit = remember { { if (repo.isConnected()) scope.launch { repo.sync() } else connect() } }
     LaunchedEffect(Unit) {
         if (repo.isConnected()) repo.sync() else repo.refreshRatesIfOld()
     }
-    val tally = TallyState(
-        // While "Same payment?" waits, the notification copy is left out so the payment counts once.
-        purchases = stored.filter { p -> pending.none { it.first.id == p.id } },
-        duplicates = pending,
-        gmail = gmail,
-        ai = ai,
-        prefs = prefs,
-        budgets = budgets,
-        accounts = accounts,
-        deposits = deposits,
-        incomes = incomes,
-        subscriptions = subscriptions,
-        rates = rates,
-        repo = repo,
-        connectGmail = connect,
-        checkNow = { if (repo.isConnected()) scope.launch { repo.sync() } else connect() },
-    )
-    val haze = remember { HazeState() }
+    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates) {
+        TallyState(
+            // While "Same payment?" waits, the notification copy is left out so the payment counts once.
+            purchases = matched.first,
+            duplicates = matched.second,
+            gmail = gmail,
+            ai = ai,
+            prefs = prefs,
+            budgets = budgets,
+            accounts = accounts,
+            deposits = deposits,
+            incomes = incomes,
+            subscriptions = subscriptions,
+            rates = rates,
+            repo = repo,
+            connectGmail = connect,
+            checkNow = checkNow,
+        )
+    }
     var addSheet by remember { mutableStateOf(false) }
 
-    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalTally provides tally, LocalAddSpend provides { addSheet = true }) {
+    val openAddSpend: () -> Unit = remember { { addSheet = true } }
+    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalTally provides tally, LocalAddSpend provides openAddSpend) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-          Box(Modifier.fillMaxSize().hazeSource(haze)) {
+          Box(Modifier.fillMaxSize()) {
             GlassBackground()
             val reduce = com.chanuka.tally.ui.theme.LocalReduceMotion.current
             val tabRoutes = Tab.entries.map { it.route }
@@ -214,20 +222,20 @@ fun TallyApp() {
                     else androidx.compose.animation.slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(200))
                 },
             ) {
-                composable(Tab.Home.route) {
+                composable(Tab.Home.route) { ScreenEntrance {
                     HomeScreen(
                         period = period,
                         onPeriod = { period = it },
                         onSeeAll = { nav.navigate(Tab.Transactions.route) },
                         onAccounts = { nav.navigate("accounts") },
                     )
-                }
-                composable(Tab.Transactions.route) {
+                } }
+                composable(Tab.Transactions.route) { ScreenEntrance {
                     TransactionsScreen(period = period, onPeriod = { period = it })
-                }
-                composable(Tab.Subscriptions.route) { SubscriptionsScreen() }
-                composable(Tab.Settings.route) { SettingsScreen(onDesignPreview = { nav.navigate("design") }) }
-                composable("accounts") { AccountsScreen(onBack = { nav.popBackStack() }) }
+                } }
+                composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
+                composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
+                composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
                 composable("design") { DesignPreviewScreen(onBack = { nav.popBackStack() }) }
             }
           }
@@ -240,7 +248,6 @@ fun TallyApp() {
                     exit = slideOutVertically(tween(240)) { it } + fadeOut(),
                 ) {
                     Dock(
-                        haze = haze,
                         selected = Tab.entries.indexOfFirst { it.route == route }.coerceAtLeast(0),
                         showAdd = route == Tab.Home.route,
                         onAdd = { addSheet = true },
@@ -269,7 +276,7 @@ private val PeriodSaver = androidx.compose.runtime.saveable.Saver<Period, String
  * to the chosen one, plus the round + button beside it on Home.
  */
 @Composable
-private fun Dock(haze: HazeState, selected: Int, showAdd: Boolean, onAdd: () -> Unit, onSelect: (Tab) -> Unit) {
+private fun Dock(selected: Int, showAdd: Boolean, onAdd: () -> Unit, onSelect: (Tab) -> Unit) {
     val c = com.chanuka.tally.ui.theme.LocalTallyColors.current
     val reduce = com.chanuka.tally.ui.theme.LocalReduceMotion.current
     val shape = RoundedCornerShape(40.dp)
@@ -289,17 +296,10 @@ private fun Dock(haze: HazeState, selected: Int, showAdd: Boolean, onAdd: () -> 
                 .height(64.dp)
                 .shadow(if (c.isDark) 0.dp else 22.dp, shape, ambientColor = Color(0x285A3929), spotColor = Color(0x285A3929))
                 .clip(shape)
-                // Real frosted blur of whatever scrolls underneath (Android 12+), solid fill on older phones.
-                .hazeEffect(
-                    state = haze,
-                    style = HazeStyle(
-                        backgroundColor = c.page,
-                        tints = listOf(HazeTint(if (c.isDark) Color(0xCC201913) else Color(0xBFFFFBF7))),
-                        blurRadius = 22.dp,
-                        noiseFactor = 0.02f,
-                        fallbackTint = HazeTint(if (c.isDark) Color(0xF2201913) else Color(0xF5FFFBF7)),
-                    ),
-                )
+                // A frosted, nearly solid fill. (A live blur of the whole screen made every frame slow.)
+                .background(Brush.verticalGradient(
+                    if (c.isDark) listOf(Color(0xF0241C16), Color(0xF51E1712)) else listOf(Color(0xF2FFFCF9), Color(0xF7FFF8F3)),
+                ))
                 .border(1.dp, c.cardEdge, shape)
                 .padding(5.dp),
         ) {

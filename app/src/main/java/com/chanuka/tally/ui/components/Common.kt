@@ -110,23 +110,39 @@ fun Category.inkColor(): Color {
 fun Modifier.pressable(enabled: Boolean = true, role: Role = Role.Button, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(180), label = "press")
-    graphicsLayer { scaleX = scale; scaleY = scale }
+    val scale = animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(180), label = "press")
+    // Read while drawing only, so a press never redraws the content inside.
+    graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
 }
 
 fun Modifier.pressable(onClick: () -> Unit): Modifier = pressable(true, Role.Button, onClick)
 
-/** Fade and rise in once, staggered by [index]. Skipped when the phone asks for less motion. */
+/** When the current screen opened. Rows that appear later, while scrolling, show at once. */
+val LocalScreenOpened = androidx.compose.runtime.staticCompositionLocalOf { 0L }
+
+/** Gives a screen its own opening time, so its first rows can fade in and later ones don't. */
+@Composable
+fun ScreenEntrance(content: @Composable () -> Unit) {
+    val opened = remember { android.os.SystemClock.uptimeMillis() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalScreenOpened provides opened, content = content)
+}
+
+/**
+ * Fade and rise in once, staggered by [index], only while the screen is opening.
+ * Skipped for rows scrolled into view later, and when the phone asks for less motion.
+ */
 fun Modifier.enterOnce(index: Int): Modifier = composed {
-    val reduce = LocalReduceMotion.current
+    val opened = LocalScreenOpened.current
+    val late = opened == 0L || android.os.SystemClock.uptimeMillis() - opened > 700
+    val reduce = LocalReduceMotion.current || late
     val progress = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (reduce) return@LaunchedEffect
-        delay(45L * index.coerceAtMost(8))
+        delay(40L * index.coerceAtMost(6))
         progress.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
     }
-    graphicsLayer {
+    if (reduce) this else graphicsLayer {
         alpha = progress.value
         translationY = (1f - progress.value) * 18.dp.toPx()
         val s = 0.985f + 0.015f * progress.value

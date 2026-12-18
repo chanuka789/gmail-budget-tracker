@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -96,7 +97,9 @@ class SidesChecks {
         rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
-        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }.performClick()
+        // Through its click action, as a row just scrolled into view can sit under the floating dock.
+        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
     private fun tab(label: String) {
@@ -144,10 +147,11 @@ class SidesChecks {
         tab("Subs")
         tab("Activity")
         tab("Home")
-        waitFor(hasText("Total spent"))
+        waitFor(hasText("Total spent") or hasText("Latest payments"))
         tab("Settings")
         tab("Home")
-        waitFor(hasText("Total spent"))
+        // Home comes back where you left it, so either end of it counts.
+        waitFor(hasText("Total spent") or hasText("Latest payments"))
     }
 
     @Test fun noteAndMoveToCompanyFromAPayment() {

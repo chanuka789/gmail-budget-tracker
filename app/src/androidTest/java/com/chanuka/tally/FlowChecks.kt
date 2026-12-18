@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -67,7 +68,10 @@ class FlowChecks {
 
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
-        rule.onAllNodes(m and hasClickAction()).onFirst().performScrollToIfNeeded().performClick()
+        // Press it through its click action: a row scrolled just into view can sit under the floating dock,
+        // where a tap at its centre would land on a tab instead.
+        rule.onAllNodes(m and hasClickAction()).onFirst().performScrollToIfNeeded()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 

@@ -75,6 +75,36 @@ class ScreenPictures {
 
     private val period = Period(YearMonth.now())
 
+    private val chatTalk = listOf(
+        com.chanuka.tally.data.chat.ChatItem.You(1, "How much did I spend this month, and on what?"),
+        com.chanuka.tally.data.chat.ChatItem.Chart(2, com.chanuka.tally.data.chat.ChartSpec("December by category", com.chanuka.tally.data.chat.ChartSpec.Kind.Donut,
+            listOf("Rent", "Groceries", "Food", "Transport"), listOf(4500.0, 812.5, 436.0, 214.0), "QAR")),
+        com.chanuka.tally.data.chat.ChatItem.Answer(3, "You spent **QAR 5,962.50** this month, 8% less than the same days of November.\n\n- Rent: **QAR 4,500.00**\n- Groceries: **QAR 812.50**\n- Food is the one to watch: **QAR 436.00** of your QAR 500 budget."),
+        com.chanuka.tally.data.chat.ChatItem.You(4, "Add 27.5 at Snoonu for food", files = listOf("receipt.jpg")),
+        com.chanuka.tally.data.chat.ChatItem.Confirm(5, "Add this payment?", listOf("Merchant" to "Snoonu", "Amount" to "QAR 27.50", "Category" to "Food", "Date" to "18 Dec 2026"), false,
+            com.chanuka.tally.data.chat.ChatItem.Confirm.State.Waiting),
+    )
+    private val chatDone = listOf(
+        com.chanuka.tally.data.chat.ChatItem.You(1, "Compare this month with last month."),
+        com.chanuka.tally.data.chat.ChatItem.Chart(2, com.chanuka.tally.data.chat.ChartSpec("November vs December", com.chanuka.tally.data.chat.ChartSpec.Kind.Bar,
+            listOf("Groceries Nov", "Groceries Dec", "Food Nov", "Food Dec"), listOf(902.0, 812.5, 520.0, 436.0), "QAR")),
+        com.chanuka.tally.data.chat.ChatItem.Answer(3, "You're spending less on both. Groceries is down **QAR 89.50** and food is down **QAR 84.00**."),
+        com.chanuka.tally.data.chat.ChatItem.Note(4, "Checked your Gmail", true),
+        com.chanuka.tally.data.chat.ChatItem.Confirm(5, "Add this payment?", listOf("Merchant" to "Snoonu", "Amount" to "QAR 27.50", "Category" to "Food"), false,
+            com.chanuka.tally.data.chat.ChatItem.Confirm.State.Done, "Added QAR 27.50 at Snoonu"),
+        com.chanuka.tally.data.chat.ChatItem.Problem(6, "DeepSeek is busy right now, even after a few tries. Try again in a minute.", true),
+    )
+    private val withKey get() = sample.copy(ai = com.chanuka.tally.data.AiState.Ready)
+
+    @Test fun chatWelcomeLight() = shot("9_chat_welcome", false, state = withKey) { com.chanuka.tally.ui.chat.ChatScreen({}) }
+    @Test fun chatWelcomeDark() = shot("9_chat_welcome", true, state = withKey) { com.chanuka.tally.ui.chat.ChatScreen({}) }
+    @Test fun chatTalkLight() = shot("9b_chat_talk", false, state = withKey) { com.chanuka.tally.ui.chat.ChatScreen({}, chatTalk) }
+    @Test fun chatTalkDark() = shot("9b_chat_talk", true, state = withKey) { com.chanuka.tally.ui.chat.ChatScreen({}, chatTalk) }
+    @Test fun chatDoneLight() = shot("9c_chat_done", false, state = withKey) { com.chanuka.tally.ui.chat.ChatScreen({}, chatDone) }
+    @Test fun chatNoKey() = shot("9d_chat_nokey", false) { com.chanuka.tally.ui.chat.ChatScreen({}) }
+    @Test fun goalSet() = shot("1c_home_goal", false, state = sample.copy(goal = com.chanuka.tally.domain.SavingsGoal("Trip home", 12000.0,
+        java.time.LocalDate.now().minusMonths(3), java.time.LocalDate.now().plusMonths(6), 1500.0))) { HomeScreen(period, {}, {}, {}) }
+
     @Test fun homeLight() = shot("1_home", false) { HomeScreen(period, {}, {}, {}) }
     @Test fun homeDark() = shot("1_home", true) { HomeScreen(period, {}, {}, {}) }
     @Test fun homeYear() = shot("1b_home_year", false) { HomeScreen(Period(YearMonth.now(), wholeYear = true), {}, {}, {}) }

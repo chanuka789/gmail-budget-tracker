@@ -145,14 +145,15 @@ private val quickAsks = listOf(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChatScreen(onOpenSettings: () -> Unit) {
+fun ChatScreen(onOpenSettings: () -> Unit, preview: List<ChatItem>? = null) {
     val tally = LocalTally.current
     val repo = tally.repo
     val c = LocalTallyColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbar.current
-    val items by (repo?.chat?.items ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<ChatItem>()) }).collectAsState()
+    // Screen pictures in tests pass a made-up conversation; the app always shows the real one.
+    val items by (repo?.chat?.items ?: remember { kotlinx.coroutines.flow.MutableStateFlow(preview ?: emptyList()) }).collectAsState()
     val busy by (repo?.chat?.busy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     var text by rememberSaveable { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<Attachment>() }

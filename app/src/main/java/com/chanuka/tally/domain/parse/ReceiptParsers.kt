@@ -52,6 +52,21 @@ object ReceiptParsers {
 
     fun findCard(text: String): String? = card.find(text)?.groupValues?.get(1)
 
+    /**
+     * The merchant's own website from the sender, for its logo: only when the sender is the merchant itself
+     * (an email from netflix.com about Netflix), never a bank writing about a shop.
+     */
+    fun merchantSite(from: String, merchant: String): String? {
+        val host = Regex("""@([A-Za-z0-9.-]+\.[A-Za-z]{2,})""").find(from)?.groupValues?.get(1)?.lowercase() ?: return null
+        val labels = host.split('.')
+        val twoPart = labels.size >= 3 && labels[labels.size - 2] in setOf("com", "co", "net", "org", "gov", "edu")
+        val site = labels.takeLast(if (twoPart) 3 else 2).joinToString(".")
+        val name = site.substringBefore('.')
+        val key = merchant.lowercase().filter { it.isLetterOrDigit() }
+        if (name.length < 3 || key.length < 3) return null
+        return site.takeIf { key.startsWith(name) || name.startsWith(key) }
+    }
+
     private fun from(email: EmailIn, vararg domains: String) =
         domains.any { email.from.lowercase().contains(it) }
 

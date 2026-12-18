@@ -2,7 +2,6 @@ package com.chanuka.tally.ui.subscriptions
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,33 +14,35 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.chanuka.tally.data.SampleData
-import androidx.compose.material.icons.outlined.Autorenew
-import com.chanuka.tally.ui.components.pressable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import com.chanuka.tally.domain.formatQar
-import com.chanuka.tally.ui.BottomBarSpace
-import com.chanuka.tally.ui.LocalSnackbar
-import com.chanuka.tally.ui.components.AnimatedAmount
-import com.chanuka.tally.ui.components.BannerKind
+import androidx.compose.ui.unit.sp
+import com.chanuka.tally.domain.Subscription
+import com.chanuka.tally.ui.LocalTally
+import com.chanuka.tally.ui.components.AmountText
+import com.chanuka.tally.ui.components.Badge
+import com.chanuka.tally.ui.components.CircleButton
+import com.chanuka.tally.ui.components.HeroCard
+import com.chanuka.tally.ui.components.ListCard
+import com.chanuka.tally.ui.components.ListRow
 import com.chanuka.tally.ui.components.MerchantLogo
-import com.chanuka.tally.ui.components.Pill
+import com.chanuka.tally.ui.components.ScreenPaddingValues
 import com.chanuka.tally.ui.components.ScreenTitle
-import com.chanuka.tally.ui.components.SecondaryButton
+import com.chanuka.tally.ui.components.SectionHeader
+import com.chanuka.tally.ui.components.StateMessage
 import com.chanuka.tally.ui.components.Tally
-import com.chanuka.tally.ui.components.TallyBanner
 import com.chanuka.tally.ui.components.TallyCard
 import com.chanuka.tally.ui.components.ThinDivider
 import com.chanuka.tally.ui.components.enterOnce
-import com.chanuka.tally.ui.theme.Warning
-import kotlinx.coroutines.launch
+import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.theme.LocalTallyColors
+import com.chanuka.tally.ui.theme.Lucide
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -49,102 +50,116 @@ private val renewFormat = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
 fun SubscriptionsScreen() {
-    val tally = com.chanuka.tally.ui.LocalTally.current
+    val tally = LocalTally.current
+    val c = LocalTallyColors.current
     val all = tally.subscriptions
-    val subs = all.filter { it.active }
+    val subs = all.filter { it.active }.sortedBy { it.nextRenewal }
     val ended = all.filter { !it.active }
     val monthly = subs.sumOf { it.monthlyAmount }
-    val soon = subs.filter { ChronoUnit.DAYS.between(SampleData.today, it.nextRenewal) in 0..3 }
-    var editing by remember { mutableStateOf<com.chanuka.tally.domain.Subscription?>(null) }
+    val next = subs.firstOrNull()
+    var editing by remember { mutableStateOf<Subscription?>(null) }
     var adding by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = BottomBarSpace + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = ScreenPaddingValues,
+        verticalArrangement = Arrangement.spacedBy(Tally.Gap),
     ) {
-        item { ScreenTitle("Subscriptions", eyebrow = "${subs.size} active", modifier = Modifier.enterOnce(0)) }
         item {
-            TallyCard(Modifier.enterOnce(1)) {
-                Text("Every month", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AnimatedAmount(monthly, MaterialTheme.typography.displayMedium)
-                Spacer(Modifier.height(4.dp))
-                Text("${formatQar(monthly * 12)} a year", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenTitle("Subscriptions", modifier = Modifier.enterOnce(0)) {
+                CircleButton(Lucide.Plus, "Add a subscription", { adding = true })
             }
         }
-        soon.forEach { s ->
+        item {
+            HeroCard(Modifier.enterOnce(1)) {
+                Text("Monthly cost in QAR", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+                AmountText(monthly, Modifier.padding(top = 2.dp, bottom = 6.dp))
+                Text("QAR ${money(monthly * 12)} per year", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+            }
+        }
+        if (next != null) {
             item {
-                Column(Modifier.enterOnce(2)) {
-                    TallyBanner(
-                        "${s.name} renews ${daysText(s.nextRenewal)}",
-                        "${formatQar(tally.inQar(s.amount, s.currency))} on ${s.nextRenewal.format(renewFormat)}.",
-                        kind = BannerKind.Warning,
-                    )
+                TallyCard(Modifier.enterOnce(2), onClick = { editing = next }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MerchantLogo(next.name, next.category, domain = next.domain)
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Next renewal · ${next.name}", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                            Text("${amountText(next)} on ${next.nextRenewal.format(renewFormat)}", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        val d = days(next.nextRenewal)
+                        Badge(
+                            daysShort(d),
+                            ink = if (d <= 3) c.warnInk else c.soft,
+                            bg = if (d <= 3) c.warnBg else c.segTrack,
+                        )
+                    }
                 }
             }
         }
         if (subs.isEmpty()) {
             item {
-                com.chanuka.tally.ui.components.StateMessage(
-                    icon = androidx.compose.material.icons.Icons.Outlined.Autorenew,
-                    title = "No subscriptions yet",
-                    text = "Tally finds them in your receipts once a payment repeats. You can add one by hand too.",
-                )
+                TallyCard(Modifier.enterOnce(3)) {
+                    StateMessage(
+                        Lucide.Repeat2, "No subscriptions yet",
+                        "Tally finds them in your receipts once a payment repeats. You can add one by hand too.",
+                        action = "Add a subscription", onAction = { adding = true },
+                    )
+                }
             }
-        }
-        if (subs.isNotEmpty()) item {
-            TallyCard(Modifier.enterOnce(3), padding = 8.dp) {
-                subs.forEachIndexed { i, s ->
-                    if (i > 0) ThinDivider(Modifier.padding(start = 68.dp, end = 12.dp))
-                    Row(Modifier.fillMaxWidth().pressable { if (!tally.isSample) editing = s }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MerchantLogo(s.name, s.category, domain = s.domain)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(s.name, style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(4.dp))
-                            val days = ChronoUnit.DAYS.between(SampleData.today, s.nextRenewal)
-                            Pill(
-                                "Renews ${daysText(s.nextRenewal)}",
-                                if (days <= 3) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                if (s.currency == "QAR") formatQar(s.amount) else "${s.currency} ${"%,.2f".format(s.amount)}",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(s.cycle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+        } else {
+            item { SectionHeader("Active subscriptions", Modifier.enterOnce(3), trailing = subs.size.toString()) }
+            item {
+                ListCard(Modifier.enterOnce(4)) {
+                    subs.forEachIndexed { i, s ->
+                        if (i > 0) ThinDivider()
+                        ListRow(
+                            s.name,
+                            subtitle = "Renews ${daysText(s.nextRenewal)}",
+                            subtitleColor = if (days(s.nextRenewal) <= 3) c.warnInk else null,
+                            leading = { MerchantLogo(s.name, s.category, domain = s.domain) },
+                            value = amountText(s),
+                            valueSub = s.cycle,
+                            onClick = { editing = s },
+                        )
                     }
                 }
             }
-        }
-        item {
-            SecondaryButton("Add a subscription", { adding = true }, Modifier.fillMaxWidth().enterOnce(4))
         }
         if (ended.isNotEmpty()) {
-            item { com.chanuka.tally.ui.components.SectionHeader("Cancelled") }
+            item { SectionHeader("Cancelled", trailing = ended.size.toString()) }
             item {
-                TallyCard(padding = 8.dp) {
+                ListCard {
                     ended.forEachIndexed { i, s ->
-                        if (i > 0) ThinDivider(Modifier.padding(start = 68.dp, end = 12.dp))
-                        Row(Modifier.fillMaxWidth().pressable { editing = s }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MerchantLogo(s.name, s.category, domain = s.domain)
-                            Spacer(Modifier.width(14.dp))
-                            Text(s.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                            Text("Cancelled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        if (i > 0) ThinDivider()
+                        ListRow(
+                            s.name, subtitle = "Cancelled · tap to turn back on",
+                            leading = { MerchantLogo(s.name, s.category, domain = s.domain) },
+                            value = amountText(s), valueSub = s.cycle,
+                            onClick = { editing = s },
+                        )
                     }
                 }
             }
         }
+        item { Spacer(Modifier.height(4.dp)) }
     }
     if (adding) com.chanuka.tally.ui.sheets.SubscriptionSheet(null) { adding = false }
     editing?.let { s -> com.chanuka.tally.ui.sheets.SubscriptionSheet(s) { editing = null } }
 }
 
-private fun daysText(date: java.time.LocalDate): String {
-    val d = ChronoUnit.DAYS.between(SampleData.today, date)
+private fun amountText(s: Subscription) = "${s.currency} " + if (s.amount % 1.0 == 0.0) money(s.amount) else "%,.2f".format(s.amount)
+
+private fun days(date: LocalDate) = ChronoUnit.DAYS.between(LocalDate.now(), date)
+
+private fun daysShort(d: Long) = when {
+    d <= 0L -> "Today"
+    d == 1L -> "Tomorrow"
+    else -> "$d days"
+}
+
+private fun daysText(date: LocalDate): String {
+    val d = days(date)
     return when {
         d <= 0L -> "today"
         d == 1L -> "tomorrow"

@@ -2,28 +2,39 @@ package com.chanuka.tally.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Brand palette (from Chanuka). Change a colour here and every screen follows.
-// The launcher icon uses the same values in res/values/colors.xml.
-val Crail = Color(0xFFC15F3C)        // primary brand orange
-val Pampas = Color(0xFFF4F3EE)       // warm off-white: subtle fills only (background is white)
-val Cloudy = Color(0xFFB1ADA1)       // neutral accent: dividers, inactive icons
-val PureWhite = Color(0xFFFFFFFF)    // cards, icon glyph
-val WarmBlack = Color(0xFF000000)    // true black: main text on white, OLED background in dark mode
+// Colours from Chanuka's Tally design (Tally.html). Change one here and every screen follows.
+val Ink = Color(0xFF211E1B)            // main text
+val InkSoft = Color(0xFF645F59)        // secondary text
+val Accent = Color(0xFFA44626)         // links, selected labels
+val Ember = Color(0xFFC05F3B)          // buttons, toggles, selected chip
+val EmberLight = Color(0xFFD97E58)     // top of the button gradient
+val Page = Color(0xFFFAF7F3)           // page behind everything
+val IconTint = Color(0xFFF8E7DB)       // soft tile behind settings and account icons
+val SegTrack = Color(0x8CECE2D9)       // track of a segmented control
+val Hairline = Color(0x35918476)       // dividers between rows
+val TrackGrey = Color(0x2B80776B)      // empty part of a budget bar
+val ToggleOff = Color(0xFFCCC6BF)
+val GoodBg = Color(0xFFE6F0E4)         // "less than last month" badge
+val GoodInk = Color(0xFF42664B)
+val WarnBg = Color(0xFFFBEFD0)         // "3 days" renewal badge
+val WarnInk = Color(0xFF8A5A12)
+val DangerBg = Color(0xFFFBE5DC)
+val DangerInk = Color(0xFF9F3922)
 
-// Derived tokens
-val CrailDeep = Color(0xFF9E4A2D)    // pressed / emphasis on light
-val CrailLight = Color(0xFFD4744F)   // primary on dark (5.1:1 with dark text)
-val CrailTint = Color(0xFFF6E3DA)    // soft orange container on light
-val InkMuted = Color(0xFF6E6A62)     // secondary text (4.9:1 on Pampas, 5.4:1 on white)
+// Night version of the same design: warm dark brown, never cold grey.
+val NightPage = Color(0xFF15110E)
+val NightInk = Color(0xFFF4EEE8)
+val NightSoft = Color(0xFFB8ACA1)
+val NightAccent = Color(0xFFEB9670)
+val NightIconTint = Color(0xFF3A2519)
+val NightSegTrack = Color(0x33FFFFFF)
+val NightHairline = Color(0x1FFFFFFF)
+val NightTrack = Color(0x26FFFFFF)
+val NightGoodBg = Color(0xFF1F3324)
+val NightGoodInk = Color(0xFFA9D3B0)
+val NightWarnBg = Color(0xFF3A2C12)
+val NightWarnInk = Color(0xFFF1C77A)
+val NightDangerBg = Color(0xFF3B1E16)
+val NightDangerInk = Color(0xFFF2A089)
 
-// Dark mode: warm charcoal, never pure black
-val Charcoal = WarmBlack
-val CharcoalSurface = Color(0xFF111111)
-val CharcoalCard = Color(0xFF1A1A1A)
-val CharcoalOutline = Color(0xFF2E2E2E)
-val PampasText = Color(0xFFF4F3EE)   // main text on black (18:1)
-val CrailDarkContainer = Color(0xFF3A1F15)
-
-val Positive = Color(0xFF5E8C61)
-val Warning = Color(0xFFD9A443)
 val Negative = Color(0xFFB5452F)

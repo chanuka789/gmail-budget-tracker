@@ -50,7 +50,7 @@ fun ScanSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
         DateLine("From", from) { from = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("To", to) { to = it }
         if (to.isBefore(from)) {
             Spacer(Modifier.height(8.dp))

@@ -1,78 +1,66 @@
 package com.chanuka.tally.ui.theme
 
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-private val LightColors = lightColorScheme(
-    primary = Crail,
-    onPrimary = PureWhite,
-    primaryContainer = CrailTint,
-    onPrimaryContainer = CrailDeep,
-    secondary = InkMuted,
-    onSecondary = PureWhite,
-    background = PureWhite,
-    onBackground = WarmBlack,
-    surface = PureWhite,
-    onSurface = WarmBlack,
-    surfaceVariant = Pampas,
-    onSurfaceVariant = InkMuted,
-    surfaceContainerLowest = PureWhite,
-    surfaceContainerLow = PureWhite,
-    surfaceContainer = PureWhite,
-    surfaceContainerHigh = PureWhite,
-    surfaceContainerHighest = PureWhite,
-    outline = Cloudy,
-    outlineVariant = Cloudy.copy(alpha = 0.45f),
-    error = Negative,
-)
-
-private val DarkColors = darkColorScheme(
-    primary = CrailLight,
-    onPrimary = Charcoal,
-    primaryContainer = CrailDarkContainer,
-    onPrimaryContainer = CrailLight,
-    secondary = Cloudy,
-    onSecondary = Charcoal,
-    background = Charcoal,
-    onBackground = PampasText,
-    surface = Charcoal,
-    onSurface = PampasText,
-    surfaceVariant = CharcoalCard,
-    onSurfaceVariant = Cloudy,
-    surfaceContainerLowest = CharcoalSurface,
-    surfaceContainerLow = CharcoalCard,
-    surfaceContainer = CharcoalCard,
-    surfaceContainerHigh = CharcoalCard,
-    surfaceContainerHighest = CharcoalCard,
-    outline = Cloudy.copy(alpha = 0.5f),
-    outlineVariant = CharcoalOutline,
-    error = Negative,
+private fun scheme(c: TallyColors) = if (c.isDark) darkColorScheme(
+    primary = c.ember, onPrimary = androidx.compose.ui.graphics.Color.White,
+    primaryContainer = c.iconTint, onPrimaryContainer = c.accent,
+    secondary = c.soft, background = c.page, onBackground = c.ink,
+    surface = c.page, onSurface = c.ink, surfaceVariant = c.iconTint, onSurfaceVariant = c.soft,
+    surfaceContainerLowest = c.page, surfaceContainerLow = c.page, surfaceContainer = c.page,
+    surfaceContainerHigh = c.page, surfaceContainerHighest = c.page,
+    outline = c.soft, outlineVariant = c.hairline, error = Negative, tertiary = c.accent,
+) else lightColorScheme(
+    primary = c.ember, onPrimary = androidx.compose.ui.graphics.Color.White,
+    primaryContainer = c.iconTint, onPrimaryContainer = c.accent,
+    secondary = c.soft, background = c.page, onBackground = c.ink,
+    surface = c.page, onSurface = c.ink, surfaceVariant = c.iconTint, onSurfaceVariant = c.soft,
+    surfaceContainerLowest = c.page, surfaceContainerLow = c.page, surfaceContainer = c.page,
+    surfaceContainerHigh = c.page, surfaceContainerHighest = c.page,
+    outline = c.soft, outlineVariant = c.hairline, error = Negative, tertiary = c.accent,
 )
 
 val TallyShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
+    small = RoundedCornerShape(13.dp),
+    medium = RoundedCornerShape(17.dp),
     large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(27.dp),
 )
+
+/** True when the phone asks for less motion (Remove animations, or animation scale off). */
+val LocalReduceMotion = staticCompositionLocalOf { false }
 
 @Composable
 fun TallyTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalGlass provides if (darkTheme) DarkGlass else LightGlass) {
-        val colors = if (darkTheme) DarkColors else LightColors
-        MaterialTheme(colorScheme = colors, typography = TallyTypography, shapes = TallyShapes) {
-            // Text with no colour of its own follows the theme, so it stays readable in dark mode.
-            CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides colors.onBackground, content = content)
+    val context = LocalContext.current
+    val reduce = remember {
+        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
+    }
+    val colors = if (darkTheme) NightColors else DayColors
+    CompositionLocalProvider(LocalTallyColors provides colors, LocalReduceMotion provides reduce) {
+        val scheme = remember(darkTheme) { scheme(colors) }
+        MaterialTheme(colorScheme = scheme, typography = TallyTypography, shapes = TallyShapes) {
+            // Text with no colour of its own follows the theme, so it stays readable at night.
+            CompositionLocalProvider(LocalContentColor provides colors.ink, content = content)
         }
     }
 }
+
+/** Shortcut for the design colours inside composables. */
+val tc: TallyColors @Composable get() = LocalTallyColors.current

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -51,6 +52,10 @@ import java.time.YearMonth
 sealed interface GmailState {
     data object NotConnected : GmailState
     data object Checking : GmailState
+    /** Gmail asked Tally to go slower; Tally is pausing [seconds] and then carrying on. */
+    data class Slowing(val seconds: Long) : GmailState
+    /** Gmail asked Tally to stop for now; Tally tries again by itself in a few minutes. */
+    data object Paused : GmailState
     data class Connected(val lastSyncMillis: Long?, val lastAdded: Int, val aiProblem: String? = null) : GmailState
     data class NeedsSignIn(val approval: android.app.PendingIntent?) : GmailState
     /** [fixUrl]: Google's page that fixes it; [signInAgain]: asking for Gmail access again fixes it. */
@@ -102,8 +107,17 @@ class TallyRepository private constructor(private val context: Context) {
 
     private fun assistant(): Assistant? = secrets.get(SecretBox.DEEPSEEK_KEY)?.let { Assistant(DeepSeekApi(it)) }
 
+    /** Only one Gmail job at a time (check or scan), so they never add up past Gmail's speed limit. */
+    private val gmailJob = kotlinx.coroutines.sync.Mutex()
+
     /** Called after the user approves on Google's screen, or on start when already connected. */
     suspend fun sync(token: String? = null) {
+        // A check or scan is already reading Gmail: this one isn't needed.
+        if (!gmailJob.tryLock()) return
+        try { syncLocked(token) } finally { gmailJob.unlock() }
+    }
+
+    private suspend fun syncLocked(token: String?) {
         _gmail.value = GmailState.Checking
         val access = token ?: when (val r = GoogleAuth.authorize(context)) {
             is GoogleAuth.Result.Token -> r.accessToken
@@ -114,8 +128,9 @@ class TallyRepository private constructor(private val context: Context) {
             refreshRatesIfOld()
             val rules = money.rules().associate { it.merchantKey to category(it.category) }
             val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
-            val result = GmailSync(GmailClient(access), store, assistant = assistant(), rules = rules, rates = rates.value)
-                .run(lastSync())
+            val client = GmailClient(access, onWait = { secs -> _gmail.value = GmailState.Slowing(secs) })
+            val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value)
+                .run(lastSync(), isKnown = { db.purchases().isKnown(it) })
             val now = System.currentTimeMillis()
             prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
             if (result.aiProblem != null) _ai.value = AiState.Problem(result.aiProblem)
@@ -125,6 +140,10 @@ class TallyRepository private constructor(private val context: Context) {
             listeners.forEach { it(result.added) }
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
+        } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
+            // Everything read so far is saved. Try again quietly in five minutes.
+            _gmail.value = GmailState.Paused
+            scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (_gmail.value == GmailState.Paused) sync() }
         } catch (e: com.chanuka.tally.data.gmail.GmailRefusedException) {
             if (e.kind == com.chanuka.tally.data.gmail.GmailRefusedException.Kind.NoPermission) GoogleAuth.forget(context, access)
             _gmail.value = GmailState.Error(e.message ?: "Gmail refused the request", e.fixUrl,
@@ -147,17 +166,25 @@ class TallyRepository private constructor(private val context: Context) {
     fun scanRange(from: LocalDate, to: LocalDate) {
         if (_scan.value?.running == true) return
         _scan.value = ScanState(true, 0, 0)
-        scope.launch {
+        scope.launch { gmailJob.withLock { scanLocked(from, to) } }
+    }
+
+    private suspend fun scanLocked(from: LocalDate, to: LocalDate) {
+        run {
             val access = when (val r = GoogleAuth.authorize(context)) {
                 is GoogleAuth.Result.Token -> r.accessToken
-                is GoogleAuth.Result.NeedsApproval -> { _scan.value = ScanState(false, 0, 0, message = "Connect Gmail first"); return@launch }
-                is GoogleAuth.Result.Failed -> { _scan.value = ScanState(false, 0, 0, message = r.message); return@launch }
+                is GoogleAuth.Result.NeedsApproval -> { _scan.value = ScanState(false, 0, 0, message = "Connect Gmail first"); return }
+                is GoogleAuth.Result.Failed -> { _scan.value = ScanState(false, 0, 0, message = r.message); return }
             }
             try {
                 refreshRatesIfOld()
                 val rules = money.rules().associate { it.merchantKey to category(it.category) }
                 val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
-                val result = GmailSync(GmailClient(access), store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
+                val client = GmailClient(access, onWait = { secs ->
+                    val now = _scan.value
+                    _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0, message = "Going slower to stay inside Gmail's limit. Still scanning.")
+                })
+                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
                     .runRange(from, to, isKnown = { db.purchases().isKnown(it) }, progress = { done, total -> _scan.value = ScanState(true, done, total) })
                 afterNewPurchases()
                 listeners.forEach { it(result.added) }
@@ -172,6 +199,8 @@ class TallyRepository private constructor(private val context: Context) {
                 if (!isConnected()) prefsSp.edit().putBoolean(KEY_CONNECTED, true).apply()
             } catch (_: AuthExpiredException) {
                 _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
+            } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
+                _scan.value = ScanState(false, 0, 0, message = "Gmail asked Tally to pause. What was found is saved; start the scan again in a few minutes to carry on.")
             } catch (e: Exception) {
                 _scan.value = ScanState(false, 0, 0, message = com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
             }
@@ -417,21 +446,25 @@ class TallyRepository private constructor(private val context: Context) {
     private suspend fun detectSubscriptions() {
         val saved = money.subscriptions()
         val known = saved.map { merchantKey(it.name) }.toSet() + ignoredSubs()
-        val found = SubscriptionFinder.find(db.purchases().all().map { it.toDomain() })
+        val all = db.purchases().all().map { it.toDomain() }
+        // The newest website seen for each merchant, from DeepSeek or the sender, so subscriptions get real logos.
+        val sites = all.sortedByDescending { it.date }.filter { it.domain != null }.groupBy { merchantKey(it.merchant) }.mapValues { it.value.first().domain }
+        val found = SubscriptionFinder.find(all)
         found.filter { merchantKey(it.merchant) !in known }.forEach { f ->
             money.saveSubscription(
                 com.chanuka.tally.data.db.SubscriptionEntity(
-                    name = f.merchant, domain = null, category = f.category.name, amount = f.amount, currency = "QAR",
+                    name = f.merchant, domain = sites[merchantKey(f.merchant)], category = f.category.name, amount = f.amount, currency = "QAR",
                     cycle = f.cycle, nextRenewalEpochDay = f.nextRenewal.toEpochDay(), active = true, autoDetected = true,
                 ),
             )
         }
-        // Keep renewal dates moving forward for saved ones.
+        // Keep renewal dates moving forward, and give subscriptions without a website the one their payments show.
         val today = LocalDate.now()
-        saved.filter { it.active && LocalDate.ofEpochDay(it.nextRenewalEpochDay).isBefore(today) }.forEach { s ->
+        saved.forEach { s ->
             var d = LocalDate.ofEpochDay(s.nextRenewalEpochDay)
-            while (d.isBefore(today)) d = when (s.cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
-            money.saveSubscription(s.copy(nextRenewalEpochDay = d.toEpochDay()))
+            if (s.active) while (d.isBefore(today)) d = when (s.cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
+            val site = s.domain?.takeIf { it.isNotBlank() } ?: sites[merchantKey(s.name)]
+            if (d.toEpochDay() != s.nextRenewalEpochDay || site != s.domain) money.saveSubscription(s.copy(nextRenewalEpochDay = d.toEpochDay(), domain = site))
         }
     }
 

@@ -55,24 +55,24 @@ private suspend fun load(context: Context): WidgetData {
 }
 
 // Same colours as the app: white or true black glass, Crail accent, Cloudy lines.
-private val surface = ColorProvider(day = Color(0xF2FFFFFF), night = Color(0xF2111111))
-private val ink = ColorProvider(day = Color(0xFF000000), night = Color(0xFFF4F3EE))
-private val muted = ColorProvider(day = Color(0xFF6E6A62), night = Color(0xFFB1ADA1))
-private val crail = ColorProvider(day = Color(0xFFC15F3C), night = Color(0xFFD4744F))
-private val track = ColorProvider(day = Color(0x33B1ADA1), night = Color(0x33B1ADA1))
+private val surface = ColorProvider(day = Color(0xF5FFFBF7), night = Color(0xF21E1814))
+private val ink = ColorProvider(day = Color(0xFF211E1B), night = Color(0xFFF4EEE8))
+private val muted = ColorProvider(day = Color(0xFF645F59), night = Color(0xFFB8ACA1))
+private val crail = ColorProvider(day = Color(0xFFA44626), night = Color(0xFFEB9670))
+private val track = ColorProvider(day = Color(0x2B80776B), night = Color(0x26FFFFFF))
 
 @Composable
 private fun Shell(content: @Composable () -> Unit) {
     Column(
-        GlanceModifier.fillMaxSize().background(surface).cornerRadius(24.dp).padding(16.dp)
+        GlanceModifier.fillMaxSize().background(surface).cornerRadius(27.dp).padding(17.dp)
             .clickable(actionStartActivity<MainActivity>()),
     ) { content() }
 }
 
 @Composable
 private fun Header(d: WidgetData) {
-    Text("${d.month} so far", style = TextStyle(color = muted, fontSize = 12.sp))
-    Text(formatQar(d.total), style = TextStyle(color = ink, fontSize = 26.sp, fontWeight = FontWeight.Bold))
+    Text("Total spent · ${d.month}", style = TextStyle(color = muted, fontSize = 12.sp))
+    Text(formatQar(d.total), style = TextStyle(color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold))
 }
 
 class SmallWidget : GlanceAppWidget() {

@@ -28,7 +28,7 @@ class AuthExpiredException : IOException("Gmail access needs a new sign-in")
  * [fixUrl] is Google's own page to turn the Gmail API on, when Google gives one.
  */
 class GmailRefusedException(val kind: Kind, message: String, val fixUrl: String? = null) : IOException(message) {
-    enum class Kind { ApiOff, NoPermission, Other }
+    enum class Kind { ApiOff, NoPermission, SlowDown, Other }
 
     companion object {
         /** Reads Google's error answer, like {"error":{"code":403,"errors":[{"reason":"accessNotConfigured"}],"details":[...]}}. */
@@ -48,6 +48,10 @@ class GmailRefusedException(val kind: Kind, message: String, val fixUrl: String?
                 }
             val project = Regex("""project (\d+)""").find(googleText)?.groupValues?.get(1)
             return when {
+                // Too many calls too fast: "Quota exceeded for quota metric ... per minute per user", rateLimitExceeded, and the like.
+                reasons.any { it in setOf("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED", "quotaExceeded", "RESOURCE_EXHAUSTED") } ||
+                    googleText.contains("Quota exceeded", ignoreCase = true) || googleText.contains("rate limit", ignoreCase = true) ->
+                    GmailRefusedException(Kind.SlowDown, "Gmail asked Tally to slow down. Tally will carry on in a few minutes.")
                 reasons.any { it == "accessNotConfigured" || it == "SERVICE_DISABLED" } || googleText.contains("has not been used in project") || googleText.contains("is disabled") ->
                     GmailRefusedException(
                         Kind.ApiOff,
@@ -64,7 +68,13 @@ class GmailRefusedException(val kind: Kind, message: String, val fixUrl: String?
 }
 
 /** Read-only Gmail REST client. Only uses messages.list and messages.get. */
-class GmailClient(private val accessToken: String, private val http: OkHttpClient = shared) : MailSource {
+class GmailClient(
+    private val accessToken: String,
+    private val http: OkHttpClient = shared,
+    private val pace: GmailPace = GmailPace.shared,
+    /** Called when Gmail asks Tally to wait, with how many seconds. */
+    private val onWait: (Long) -> Unit = {},
+) : MailSource {
 
     override suspend fun search(query: String, max: Int): List<String> = withContext(Dispatchers.IO) {
         val ids = mutableListOf<String>()
@@ -103,13 +113,22 @@ class GmailClient(private val accessToken: String, private val http: OkHttpClien
         parts = o["parts"]?.jsonArray?.map { toPart(it.jsonObject) }.orEmpty(),
     )
 
-    private fun get(url: String): JsonObject {
+    /** One Gmail call: paced, and repeated after a pause when Gmail asks Tally to slow down. */
+    private suspend fun get(url: String): JsonObject = withGmailRetry(onWait) { pace.call { getOnce(url) } }
+
+    private suspend fun getOnce(url: String): JsonObject = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").build()
         http.newCall(req).execute().use { res ->
             if (res.code == 401) throw AuthExpiredException()
-            if (res.code == 403) throw GmailRefusedException.from(res.body?.string().orEmpty())
+            val retryAfter = res.header("Retry-After")?.trim()?.toLongOrNull()
+            if (res.code == 429) throw GmailSlowDownException(retryAfter)
+            if (res.code == 403) {
+                val refused = GmailRefusedException.from(res.body?.string().orEmpty())
+                if (refused.kind == GmailRefusedException.Kind.SlowDown) throw GmailSlowDownException(retryAfter)
+                throw refused
+            }
             if (!res.isSuccessful) throw IOException("Gmail answered ${res.code}")
-            return json.parseToJsonElement(res.body!!.string()).jsonObject
+            json.parseToJsonElement(res.body!!.string()).jsonObject
         }
     }
 

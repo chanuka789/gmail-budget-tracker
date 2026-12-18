@@ -88,13 +88,13 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = BottomBarSpace + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = com.chanuka.tally.ui.components.ScreenPaddingValues,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ScreenTitle("Settings", modifier = Modifier.enterOnce(0)) }
         item {
             Group("Connections", 1) {
-                Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = {
+                Row(com.chanuka.tally.ui.theme.Lucide.Mail, "Gmail", gmailText(tally.gmail), onClick = {
                     val g = tally.gmail
                     when {
                         g is GmailState.Error && g.fixUrl != null ->
@@ -104,35 +104,35 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                         else -> tally.checkNow()
                     }
                 })
-                Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
-                Row(Icons.Outlined.ManageSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
+                Row(com.chanuka.tally.ui.theme.Lucide.KeyRound, "DeepSeek key", aiText, onClick = { sheet = "key" })
+                Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
             }
         }
         item {
             Group("Smart features", 2) {
-                Row(Icons.Outlined.AutoAwesome, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
-                Row(Icons.Outlined.Summarize, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
             }
         }
         item {
             Group("Money", 3) {
-                Row(Icons.Outlined.PieChart, "Budgets", if (tally.budgets.isEmpty()) "None yet" else "${tally.budgets.size} categories", onClick = { sheet = "budgets" })
-                Row(Icons.Outlined.CurrencyExchange, "Currencies", "QAR · also USD, LKR, AED", onClick = { sheet = "rates" })
+                Row(com.chanuka.tally.ui.theme.Lucide.ChartPie, "Budgets", if (tally.budgets.isEmpty()) "None yet" else "${tally.budgets.size} categories", onClick = { sheet = "budgets" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Coins, "Currencies", "QAR · also USD, LKR, AED", onClick = { sheet = "rates" })
             }
         }
         item {
             Group("Notifications", 4) {
-                Row(Icons.Outlined.NotificationsNone, "New purchases", null, checked = p.notifyPurchases) { v -> set { it.copy(notifyPurchases = v) } }
-                Row(Icons.Outlined.PieChart, "Budget alerts", "At 80% and 100%", checked = p.notifyBudgets) { v -> set { it.copy(notifyBudgets = v) } }
-                Row(Icons.Outlined.NotificationsNone, "Renewals", "3 days before", checked = p.notifyRenewals) { v -> set { it.copy(notifyRenewals = v) } }
-                Row(Icons.Outlined.NotificationsNone, "Deposit maturity", "A week before", checked = p.notifyDeposits) { v -> set { it.copy(notifyDeposits = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.ShoppingBag, "New purchases", null, checked = p.notifyPurchases) { v -> set { it.copy(notifyPurchases = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.ChartPie, "Budget alerts", "At 80% and 100%", checked = p.notifyBudgets) { v -> set { it.copy(notifyBudgets = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.Repeat2, "Renewals", "3 days before", checked = p.notifyRenewals) { v -> set { it.copy(notifyRenewals = v) } }
+                Row(com.chanuka.tally.ui.theme.Lucide.Vault, "Deposit maturity", "A week before", checked = p.notifyDeposits) { v -> set { it.copy(notifyDeposits = v) } }
             }
         }
         item {
             Group("Security & backup", 5) {
-                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v ->
+                Row(com.chanuka.tally.ui.theme.Lucide.FingerprintPattern, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v ->
                     if (!v) set { it.copy(lock = false) }
                     else if (!com.chanuka.tally.MainActivity.canLock(context)) scope.launch {
                         snackbar.showSnackbar("Set up a fingerprint or screen lock in your phone's settings first")
@@ -147,13 +147,13 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                             }).authenticate(com.chanuka.tally.MainActivity.promptInfo())
                     }
                 }
-                Row(Icons.Outlined.Backup, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
-                Row(Icons.Outlined.TableChart, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
+                Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Sheet, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
             }
         }
         item {
             Group("Home screen", 6) {
-                Row(Icons.Outlined.Widgets, "Add a widget", "This month's total on your home screen", onClick = {
+                Row(com.chanuka.tally.ui.theme.Lucide.LayoutGrid, "Add a widget", "This month's total on your home screen", onClick = {
                     val mgr = android.appwidget.AppWidgetManager.getInstance(context)
                     val asked = mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(
                         android.content.ComponentName(context, com.chanuka.tally.widget.MediumWidgetReceiver::class.java), null, null,
@@ -162,7 +162,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 })
                 // The design preview is only for checking the design in test builds, never in the real app.
                 if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    Row(Icons.Outlined.Palette, "Design preview", "Test builds only", onClick = onDesignPreview)
+                    Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Design preview", "Test builds only", onClick = onDesignPreview)
                 }
             }
         }
@@ -171,7 +171,8 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 "Tally " + (runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
         }
     }
@@ -205,6 +206,8 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
 private fun gmailText(g: GmailState): String = when (g) {
     is GmailState.NotConnected -> "Not connected · tap to connect"
     is GmailState.Checking -> "Checking now…"
+    is GmailState.Slowing -> "Going slower for Gmail's limit · still checking"
+    is GmailState.Paused -> "Paused for Gmail's limit · tries again in 5 minutes"
     is GmailState.NeedsSignIn -> "Sign in again · tap to fix"
     is GmailState.Error -> if (g.fixUrl != null) "Gmail API is off in Google Cloud" else if (g.signInAgain) "Needs your OK again · tap to sign in" else "Couldn't check · tap to retry"
     is GmailState.Connected -> g.lastSyncMillis?.let {
@@ -219,21 +222,17 @@ private class GroupScope { val rows = mutableListOf<@Composable () -> Unit>() }
 private fun Group(title: String, index: Int, build: GroupScope.() -> Unit) {
     val scope = GroupScope().apply(build)
     Column(Modifier.enterOnce(index)) {
-        Text(
-            title.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 8.dp),
-        )
-        TallyCard(padding = 4.dp) {
+        com.chanuka.tally.ui.components.SectionHeader(title, Modifier.padding(bottom = 8.dp))
+        com.chanuka.tally.ui.components.ListCard {
             scope.rows.forEachIndexed { i, row ->
-                if (i > 0) ThinDivider(Modifier.padding(start = 64.dp, end = 16.dp))
+                if (i > 0) ThinDivider()
                 row()
             }
         }
     }
 }
 
+/** One Settings row from the design: soft icon tile, title, small line, then a toggle or an arrow. */
 private fun GroupScope.Row(
     icon: ImageVector,
     title: String,
@@ -243,37 +242,16 @@ private fun GroupScope.Row(
     onChecked: (Boolean) -> Unit = {},
 ) {
     rows += {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .pressable { if (checked != null) onChecked(!checked) else onClick() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer, Tally.IconShape),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (checked != null) {
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onChecked,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                    ),
-                )
-            } else {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        val c = com.chanuka.tally.ui.theme.LocalTallyColors.current
+        val warn = subtitle != null && (subtitle.startsWith("Couldn't") || subtitle.startsWith("Gmail API is off") || subtitle.startsWith("Needs your OK") || subtitle.startsWith("Sign in again") || subtitle.startsWith("Not connected"))
+        com.chanuka.tally.ui.components.ListRow(
+            title,
+            subtitle = subtitle,
+            subtitleColor = if (warn) c.accent else null,
+            leading = { com.chanuka.tally.ui.components.IconTile(icon) },
+            chevron = checked == null,
+            trailing = if (checked != null) ({ com.chanuka.tally.ui.components.TallyToggle(checked, onChecked) }) else null,
+            onClick = { if (checked != null) onChecked(!checked) else onClick() },
+        )
     }
 }

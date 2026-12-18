@@ -12,37 +12,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.chanuka.tally.R
 
-// Google Sans Flex (SIL Open Font License, see docs/licenses), the same
-// family Google uses in its own apps. One variable font, tuned per size.
-private fun gsf(weight: Int, opticalSize: Float) = Font(
-    R.font.google_sans_flex,
+// DM Sans (SIL Open Font License, see docs/licenses), the typeface of the Tally design.
+private fun dm(weight: Int, opticalSize: Float = 14f) = Font(
+    R.font.dm_sans,
     weight = FontWeight(weight),
-    variationSettings = FontVariation.Settings(
-        FontVariation.weight(weight),
-        FontVariation.Setting("opsz", opticalSize),
-    ),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("opsz", opticalSize)),
 )
 
-/** Big numbers and titles: display optical size. */
-val Display = FontFamily(gsf(400, 72f), gsf(500, 72f), gsf(600, 72f))
-/** Headings. */
-val Heading = FontFamily(gsf(400, 28f), gsf(500, 28f), gsf(600, 28f))
-/** Everything else. */
-val Sans = FontFamily(gsf(400, 14f), gsf(500, 14f), gsf(600, 14f), gsf(700, 14f))
+val DmSans = FontFamily(dm(400), dm(500), dm(600), dm(650), dm(700))
+private val DmDisplay = FontFamily(dm(600, 40f), dm(700, 40f), dm(720, 40f))
+
+val W650 = FontWeight(650)
+val W690 = FontWeight(690)
+val W720 = FontWeight(720)
 
 val TallyTypography = Typography(
-    displayLarge = TextStyle(fontFamily = Display, fontWeight = FontWeight.Normal, fontSize = 52.sp, lineHeight = 58.sp, letterSpacing = (-1).sp),
-    displayMedium = TextStyle(fontFamily = Display, fontWeight = FontWeight.Normal, fontSize = 40.sp, lineHeight = 46.sp, letterSpacing = (-0.6).sp),
-    headlineLarge = TextStyle(fontFamily = Heading, fontWeight = FontWeight.Normal, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.3).sp),
-    headlineMedium = TextStyle(fontFamily = Heading, fontWeight = FontWeight.Normal, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.2).sp),
-    headlineSmall = TextStyle(fontFamily = Heading, fontWeight = FontWeight.Normal, fontSize = 22.sp, lineHeight = 28.sp),
-    titleLarge = TextStyle(fontFamily = Heading, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp),
-    titleMedium = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp),
-    titleSmall = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp),
-    bodyLarge = TextStyle(fontFamily = Sans, fontSize = 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontFamily = Sans, fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontFamily = Sans, fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
-    labelMedium = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp),
-    labelSmall = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.6.sp),
+    // Big money amounts: 46sp, tight tracking.
+    displayLarge = TextStyle(fontFamily = DmDisplay, fontWeight = FontWeight(710), fontSize = 46.sp, lineHeight = 54.sp, letterSpacing = (-2.5).sp),
+    displayMedium = TextStyle(fontFamily = DmDisplay, fontWeight = FontWeight(710), fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.8).sp),
+    // Screen titles: 31sp.
+    headlineLarge = TextStyle(fontFamily = DmDisplay, fontWeight = W720, fontSize = 31.sp, lineHeight = 36.sp, letterSpacing = (-1.55).sp),
+    // Sheet titles: 23sp.
+    headlineMedium = TextStyle(fontFamily = DmDisplay, fontWeight = W720, fontSize = 23.sp, lineHeight = 28.sp, letterSpacing = (-1).sp),
+    headlineSmall = TextStyle(fontFamily = DmSans, fontWeight = W690, fontSize = 21.sp, lineHeight = 26.sp, letterSpacing = (-0.7).sp),
+    // Card titles: 18sp.
+    titleLarge = TextStyle(fontFamily = DmSans, fontWeight = W690, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.65).sp),
+    titleMedium = TextStyle(fontFamily = DmSans, fontWeight = W690, fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.4).sp),
+    titleSmall = TextStyle(fontFamily = DmSans, fontWeight = FontWeight(630), fontSize = 14.sp, lineHeight = 19.sp, letterSpacing = (-0.25).sp),
+    bodyLarge = TextStyle(fontFamily = DmSans, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = (-0.25).sp),
+    bodyMedium = TextStyle(fontFamily = DmSans, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 19.5.sp, letterSpacing = (-0.2).sp),
+    bodySmall = TextStyle(fontFamily = DmSans, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = (-0.15).sp),
+    labelLarge = TextStyle(fontFamily = DmSans, fontWeight = W650, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.25).sp),
+    labelMedium = TextStyle(fontFamily = DmSans, fontWeight = W650, fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = (-0.2).sp),
+    labelSmall = TextStyle(fontFamily = DmSans, fontWeight = W650, fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = (-0.15).sp),
 )
+
+/** Numbers line up in columns. */
+val Tabular = TextStyle(fontFeatureSettings = "tnum")

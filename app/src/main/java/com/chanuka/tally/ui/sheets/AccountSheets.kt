@@ -64,17 +64,17 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
         )
         if (!isCash) {
             TallyField(name, { name = it }, "Name", hint = "e.g. CBQ salary account", error = if (tried && name.isBlank()) "Give the account a name" else null)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
         }
         FieldLabel("Currency")
         CurrencyChoices(currency) { currency = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(balance, { balance = it }, if (isCash) "Cash you have" else "Balance", number = true,
             error = amountError(balance, opening) ?: if (tried && balance.isBlank()) "Type the balance, like 258.67" else null)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("Balance on", date) { date = it }
         if (!isCash) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
             TallyField(last4, { last4 = it.filter(Char::isDigit).take(4) }, "Card's last 4 digits (optional)", number = true,
                 hint = "Card spends from receipts then count here")
         }
@@ -131,24 +131,24 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add a fixed deposit" else "Edit deposit", "You get a reminder a week before it matures.")
         TallyField(bank, { bank = it }, "Bank", hint = "e.g. CBQ")
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         FieldLabel("Currency")
         CurrencyChoices(currency) { currency = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(principal, { principal = it }, "Amount deposited", number = true, error = amountError(principal, p))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(rate, { rate = it }, "Interest rate, % a year", number = true, error = if (rate.isNotBlank() && r == null) "Type a rate between 0 and 100" else null)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("Start date", start) { start = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("Maturity date", end) { end = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         FieldLabel("Interest")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InterestType.entries.forEach { t -> Choice(t.label, t == type, { type = t }) }
         }
         if (preview != null) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 "At maturity: about $currency ${"%,.0f".format(Money.atMaturity(preview))}",
                 style = MaterialTheme.typography.titleSmall,
@@ -197,16 +197,16 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add salary or income" else "Edit income", "It's added to the account on its pay day.")
         TallyField(name, { name = it }, "Name")
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(amount, { amount = it }, "Amount after deductions", number = true, error = amountError(amount, v))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         CurrencyChoices(currency) { currency = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(payDay, { payDay = it.filter(Char::isDigit).take(2) }, "Pay day (1 to 31)", number = true,
             hint = "A short month uses its last day")
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("Counting from", start) { start = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         FieldLabel("Goes into")
         if (banks.isEmpty()) {
             Text("Add a bank account first, so Tally knows where your salary lands.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -215,7 +215,7 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
                 banks.forEach { a -> Choice(a.name, account == a.id, { account = a.id }) }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         SwitchLine("Repeats every month", null, repeats) { repeats = it }
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Save", {
@@ -256,21 +256,19 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add a subscription" else name, "You get a reminder 3 days before it renews.")
         TallyField(name, { name = it }, "Name", hint = "e.g. Netflix")
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(amount, { amount = it }, "Price", number = true, error = amountError(amount, v))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         CurrencyChoices(currency) { currency = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         FieldLabel("Renews")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Weekly", "Monthly", "Yearly").forEach { c -> Choice(c, c == cycle, { cycle = c }) }
-        }
-        Spacer(Modifier.height(12.dp))
+        CycleChoices(cycle) { cycle = it }
+        Spacer(Modifier.height(2.dp))
         DateLine("Next renewal", next) { next = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         FieldLabel("Category")
         CategoryChoices(category) { category = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(website, { website = it.trim().lowercase() }, "Website for the logo (optional)", hint = MerchantDomains.domainFor(name) ?: "e.g. netflix.com")
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Save", {
@@ -280,7 +278,7 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
                 name = name.trim(), category = category,
                 monthlyAmount = SubscriptionFinder.monthlyCost(Currency.toQar(v ?: 0.0, currency, tally.rates), cycle),
                 nextRenewal = next, cycle = cycle, id = existing?.id ?: 0,
-                domain = website.ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
+                domain = website.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/').ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
                 autoDetected = existing?.autoDetected ?: false,
             )
             scope.launch { tally.repo?.saveSubscription(s) }

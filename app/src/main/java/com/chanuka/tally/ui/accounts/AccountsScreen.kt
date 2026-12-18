@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,164 +14,155 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.chanuka.tally.domain.Account
 import com.chanuka.tally.domain.AccountKind
 import com.chanuka.tally.domain.Deposit
 import com.chanuka.tally.domain.Income
 import com.chanuka.tally.domain.Money
 import com.chanuka.tally.ui.LocalTally
-import com.chanuka.tally.ui.sheets.AccountSheet
-import com.chanuka.tally.ui.sheets.DepositSheet
-import com.chanuka.tally.ui.sheets.IncomeSheet
-import androidx.compose.material.icons.outlined.Payments
-import androidx.compose.material.icons.outlined.Work
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.chanuka.tally.domain.formatQar
-import com.chanuka.tally.ui.components.AnimatedAmount
-import com.chanuka.tally.ui.components.InfoRow
-import com.chanuka.tally.ui.components.Pill
+import com.chanuka.tally.ui.components.AmountText
+import com.chanuka.tally.ui.components.CircleButton
+import com.chanuka.tally.ui.components.HeroCard
+import com.chanuka.tally.ui.components.IconTile
+import com.chanuka.tally.ui.components.ListCard
+import com.chanuka.tally.ui.components.ListRow
+import com.chanuka.tally.ui.components.ScreenPaddingValues
 import com.chanuka.tally.ui.components.ScreenTitle
 import com.chanuka.tally.ui.components.SectionHeader
 import com.chanuka.tally.ui.components.Tally
-import com.chanuka.tally.ui.components.TallyCard
+import com.chanuka.tally.ui.components.ThinDivider
 import com.chanuka.tally.ui.components.enterOnce
-import com.chanuka.tally.ui.components.glass
+import com.chanuka.tally.ui.components.money
 import com.chanuka.tally.ui.components.pressable
-import java.text.NumberFormat
+import com.chanuka.tally.ui.sheets.AccountSheet
+import com.chanuka.tally.ui.sheets.DepositSheet
+import com.chanuka.tally.ui.sheets.IncomeSheet
+import com.chanuka.tally.ui.theme.LocalTallyColors
+import com.chanuka.tally.ui.theme.Lucide
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy")
-private val number = NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 0 }
 
 @Composable
 fun AccountsScreen(onBack: () -> Unit) {
     val tally = LocalTally.current
+    val c = LocalTallyColors.current
     val accounts = tally.accounts
     val deposits = tally.deposits
     val today = tally.today
     var sheet by remember { mutableStateOf<Any?>(null) }
-    val canEdit = !tally.isSample || tally.repo != null
+    var hidden by rememberSaveable { mutableStateOf(false) }
+    fun amt(currency: String, v: Double) = if (hidden) "$currency ••••" else "$currency ${money(v)}"
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = ScreenPaddingValues.let { androidx.compose.foundation.layout.PaddingValues(start = 17.dp, end = 17.dp, top = 23.dp, bottom = 48.dp) },
+        verticalArrangement = Arrangement.spacedBy(Tally.Gap),
     ) {
         item {
-            Box(Modifier.size(44.dp).pressable(onBack).glass(CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
-            }
+            ScreenTitle(
+                "Accounts", modifier = Modifier.enterOnce(0),
+                leading = { CircleButton(Lucide.ArrowLeft, "Back", onBack) },
+            ) { CircleButton(Lucide.Plus, "Add a bank account", { sheet = "account" }) }
         }
-        item { ScreenTitle("Accounts", eyebrow = "Added by you · never linked to a bank", modifier = Modifier.enterOnce(0)) }
         item {
-            TallyCard(Modifier.enterOnce(1)) {
-                Text("Everything you have, in QAR", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AnimatedAmount(tally.netWorthQar, MaterialTheme.typography.displayMedium)
-                if (tally.isSample) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Sample figures. Add your own accounts below.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HeroCard(Modifier.enterOnce(1)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Total balance", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        if (hidden) Lucide.EyeOff else Lucide.Eye, if (hidden) "Show amounts" else "Hide amounts", tint = c.soft,
+                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(50)).pressable { hidden = !hidden }.padding(4.dp),
+                    )
                 }
+                if (hidden) Text("QAR ••••••", style = MaterialTheme.typography.displayLarge, color = c.ink, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+                else AmountText(tally.netWorthQar, Modifier.padding(top = 2.dp, bottom = 6.dp))
+                Text(
+                    "${accounts.size} ${if (accounts.size == 1) "account" else "accounts"} · No bank connection",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft,
+                )
             }
         }
-        item { SectionHeader("Accounts", action = "Add", onAction = { sheet = "account" }) }
-        accounts.forEachIndexed { i, a ->
-            item {
-                val bal = tally.balance(a)
-                TallyCard(Modifier.enterOnce(2 + i), onClick = { if (a.id > 0) sheet = a }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconTile(if (a.kind == AccountKind.Cash) Icons.Outlined.Payments else Icons.Outlined.AccountBalance)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(a.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                if (a.kind == AccountKind.Cash) "ATM cash in, cash spends out"
-                                else "Since ${a.openingDate.format(dateFormat)}" + (a.cardLast4?.let { " · •••• $it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("${a.currency} ${number.format(bal)}", style = MaterialTheme.typography.titleSmall,
-                                color = if (bal < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                            if (a.currency != "QAR") {
-                                Text("≈ ${formatQar(tally.inQar(bal, a.currency))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+        item { SectionHeader("Accounts", Modifier.enterOnce(2), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "account" }) }
+        item {
+            ListCard(Modifier.enterOnce(3)) {
+                accounts.forEachIndexed { i, a ->
+                    if (i > 0) ThinDivider()
+                    val bal = tally.balance(a)
+                    ListRow(
+                        a.name,
+                        subtitle = when {
+                            a.kind == AccountKind.Cash -> "Cash on hand"
+                            a.currency != "QAR" -> "≈ QAR ${if (hidden) "••••" else money(tally.inQar(bal, a.currency))}"
+                            a.cardLast4 != null -> "•••• ${a.cardLast4}"
+                            else -> "Since ${a.openingDate.format(dateFormat)}"
+                        },
+                        leading = { IconTile(if (a.kind == AccountKind.Cash) Lucide.Wallet else Lucide.Landmark) },
+                        value = amt(a.currency, bal),
+                        onClick = { if (a.id > 0 || a.kind == AccountKind.Cash) sheet = a },
+                    )
+                }
+                if (accounts.isEmpty()) ListRow("Add your first account", subtitle = "Type a balance you know. Tally never connects to your bank.",
+                    leading = { IconTile(Lucide.Plus) }, chevron = true, onClick = { sheet = "account" })
+            }
+        }
+        item { SectionHeader("Salary & income", Modifier.enterOnce(4), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "income" }) }
+        item {
+            ListCard(Modifier.enterOnce(5)) {
+                tally.incomes.forEachIndexed { i, inc ->
+                    if (i > 0) ThinDivider()
+                    val to = accounts.firstOrNull { it.id == inc.accountId }?.name
+                    ListRow(
+                        inc.name,
+                        subtitle = (if (inc.repeatsMonthly) "Monthly on the ${ordinal(inc.payDay)}" else "Once") + (to?.let { " · into $it" } ?: ""),
+                        leading = { IconTile(Lucide.Briefcase) },
+                        value = amt(inc.currency, inc.amount),
+                        onClick = { if (inc.id > 0) sheet = inc },
+                    )
+                }
+                if (tally.incomes.isEmpty()) ListRow("Add your salary", subtitle = "Balances go up on pay day.", leading = { IconTile(Lucide.Briefcase) },
+                    chevron = true, onClick = { sheet = "income" })
+            }
+        }
+        item { SectionHeader("Fixed deposits", Modifier.enterOnce(6), action = "Add", actionIcon = Lucide.Plus, onAction = { sheet = "deposit" }) }
+        item {
+            ListCard(Modifier.enterOnce(7)) {
+                deposits.forEachIndexed { i, d ->
+                    if (i > 0) ThinDivider()
+                    val left = ChronoUnit.DAYS.between(today, d.maturity).coerceAtLeast(0)
+                    Column(Modifier.pressable { if (d.id > 0) sheet = d }) {
+                        ListRow(
+                            d.bank,
+                            subtitle = "${d.ratePercent}% a year · " + if (left == 0L) "matured" else "matures ${d.maturity.format(dateFormat)}",
+                            subtitleColor = if (left in 0..7) c.warnInk else null,
+                            leading = { IconTile(Lucide.Vault) },
+                            value = amt(d.currency, d.principal + Money.interestTo(d, today)),
+                            valueSub = if (hidden) null else "${d.currency} ${money(Money.atMaturity(d))} at end",
+                        )
+                        Box(Modifier.padding(start = 53.dp, bottom = 12.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)).background(c.track)) {
+                            Box(Modifier.fillMaxWidth(Money.progress(d, today)).height(5.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient(listOf(c.emberLight, c.ember))))
                         }
                     }
                 }
-            }
-        }
-        item { SectionHeader("Salary and income", action = "Add", onAction = { sheet = "income" }) }
-        if (tally.incomes.isEmpty()) {
-            item {
-                Text("Add your salary so balances go up on pay day.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        tally.incomes.forEach { inc ->
-            item {
-                TallyCard(onClick = { if (inc.id > 0) sheet = inc }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconTile(Icons.Outlined.Work)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(inc.name, style = MaterialTheme.typography.titleSmall)
-                            val to = accounts.firstOrNull { it.id == inc.accountId }?.name ?: "No account"
-                            Text(
-                                (if (inc.repeatsMonthly) "Every month on day ${inc.payDay}" else "Once") + " · into $to",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text("${inc.currency} ${number.format(inc.amount)}", style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-            }
-        }
-        item { SectionHeader("Fixed deposits", action = "Add", onAction = { sheet = "deposit" }) }
-        if (deposits.isEmpty()) {
-            item {
-                Text("No fixed deposits yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        deposits.forEachIndexed { i, d ->
-            item {
-                val left = ChronoUnit.DAYS.between(today, d.maturity).coerceAtLeast(0)
-                TallyCard(Modifier.enterOnce(5 + i), onClick = { if (d.id > 0) sheet = d }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconTile(Icons.Outlined.Savings)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("${d.currency} ${number.format(d.principal)}", style = MaterialTheme.typography.titleMedium)
-                            Text("${d.bank} · ${d.ratePercent}% a year · ${d.interestType.label.lowercase()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Pill(if (left == 0L) "Matured" else "$left days left", if (left <= 45) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(50))) {
-                        Box(Modifier.fillMaxWidth(Money.progress(d, today)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    InfoRow("Matures on", d.maturity.format(dateFormat))
-                    InfoRow("Interest so far", "${d.currency} ${number.format(Money.interestTo(d, today))}")
-                    InfoRow("At maturity", "${d.currency} ${number.format(Money.atMaturity(d))}")
-                }
+                if (deposits.isEmpty()) ListRow("Add a fixed deposit", subtitle = "Get a reminder a week before it matures.", leading = { IconTile(Lucide.Vault) },
+                    chevron = true, onClick = { sheet = "deposit" })
             }
         }
     }
@@ -186,10 +176,10 @@ fun AccountsScreen(onBack: () -> Unit) {
     }
 }
 
-@Composable
-private fun IconTile(icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Box(
-        Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, Tally.IconShape),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
+private fun ordinal(n: Int) = "$n" + when {
+    n % 100 in 11..13 -> "th"
+    n % 10 == 1 -> "st"
+    n % 10 == 2 -> "nd"
+    n % 10 == 3 -> "rd"
+    else -> "th"
 }

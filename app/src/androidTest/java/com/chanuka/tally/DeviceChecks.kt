@@ -26,6 +26,13 @@ class DeviceChecks {
     /** The same switch as Settings > Fingerprint lock. */
     private fun setLock(on: Boolean) = com.chanuka.tally.data.TallyRepository.get(context).prefsStore.update { it.copy(lock = on) }
 
+    /** Waits until the phone really has no screen lock, so one test's PIN can't spill into the next. */
+    private fun noPhoneLock() {
+        shell("locksettings clear --old 1111")
+        val until = System.currentTimeMillis() + 15_000
+        while (MainActivity.canLock(context) && System.currentTimeMillis() < until) Thread.sleep(250)
+    }
+
     @After fun clean() {
         setLock(false)
         shell("locksettings clear --old 1111")
@@ -64,16 +71,19 @@ class DeviceChecks {
     }
 
     @Test fun noLockWithoutPhoneLock() {
+        noPhoneLock()
         setLock(true)
         ActivityScenario.launch(MainActivity::class.java).use {
             // The phone has no screen lock, so Tally must open instead of shutting you out.
-            assertTrue(device.wait(Until.hasObject(By.text("Connect your Gmail")), 15_000))
+            assertTrue(device.wait(Until.hasObject(By.text("Connect your Gmail")), 30_000))
         }
     }
 
     @Test fun startsEmptyWithNoSampleData() {
+        noPhoneLock()
+        setLock(false)
         ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue(device.wait(Until.hasObject(By.text("Connect your Gmail")), 15_000))
+            assertTrue(device.wait(Until.hasObject(By.text("Connect your Gmail")), 30_000))
             assertTrue("No sample amounts", !device.hasObject(By.textContains("Rent")))
         }
     }

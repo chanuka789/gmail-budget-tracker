@@ -1,0 +1,74 @@
+package com.chanuka.tally
+
+import com.chanuka.tally.data.db.PurchaseEntity
+import com.chanuka.tally.data.gmail.GmailPace
+import com.chanuka.tally.data.gmail.GmailRefusedException
+import com.chanuka.tally.data.gmail.GmailSlowDownException
+import com.chanuka.tally.data.gmail.MailSource
+import com.chanuka.tally.data.gmail.withGmailRetry
+import com.chanuka.tally.data.sync.GmailSync
+import com.chanuka.tally.data.sync.PurchaseStore
+import com.chanuka.tally.domain.parse.EmailIn
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GmailPaceTest {
+    @Test fun quotaAnswerMeansSlowDown() {
+        val body = """{"error":{"code":403,"message":"Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user' of service 'gmail.googleapis.com' for consumer 'project_number:1'.","status":"RESOURCE_EXHAUSTED","errors":[{"reason":"rateLimitExceeded"}]}}"""
+        assertEquals(GmailRefusedException.Kind.SlowDown, GmailRefusedException.from(body).kind)
+    }
+
+    @Test fun paceKeepsCallsApart() = runBlocking {
+        var clock = 0L
+        val waits = mutableListOf<Long>()
+        val pace = GmailPace(gapMillis = 125, now = { clock }, sleep = { waits += it; clock += it })
+        repeat(1000) { pace.call { } }
+        // 1,000 reads take at least 1000 x 125 ms: about 8 a second, far under Gmail's 50 a second.
+        assertTrue("took $clock ms", clock >= 999 * 125)
+    }
+
+    @Test fun retriesAfterPausesThenWorks() = runBlocking {
+        var tries = 0
+        val paused = mutableListOf<Long>()
+        val result = withGmailRetry(onWait = { paused += it }, sleep = { }) {
+            tries++
+            if (tries < 3) throw GmailSlowDownException(null)
+            "done"
+        }
+        assertEquals("done", result)
+        assertEquals(listOf(5L, 10L), paused)
+    }
+
+    @Test fun usesRetryAfterWhenGiven() = runBlocking {
+        val paused = mutableListOf<Long>()
+        var first = true
+        withGmailRetry(onWait = { paused += it }, sleep = { }) {
+            if (first) { first = false; throw GmailSlowDownException(30) }
+        }
+        assertEquals(listOf(30L), paused)
+    }
+
+    /** A big mailbox: 1,200 emails, Gmail refusing twice midway. Everything still arrives, saved in small groups, read once. */
+    @Test fun bigMailboxSavesAsItGoes() = runBlocking {
+        val fetched = mutableListOf<String>()
+        var refusals = 0
+        val mail = object : MailSource {
+            override suspend fun search(query: String, max: Int) = (1..1200).map { "m$it" }.take(max)
+            override suspend fun fetch(id: String): EmailIn = withGmailRetry(sleep = { }) {
+                if (id == "m600" && refusals < 2) { refusals++; throw GmailSlowDownException(null) }
+                fetched += id
+                EmailIn(id, "Talabat <no-reply@talabat.com>", "Your Talabat order", "Total: QAR 25.00\nThanks for ordering", 1_700_000_000_000)
+            }
+        }
+        val saves = mutableListOf<Int>()
+        val store = PurchaseStore { items -> saves += items.size; items.size }
+        val known = setOf("gmail:m1", "gmail:m2")
+        val r = GmailSync(mail, store).run(null, max = 1200, isKnown = { it in known })
+        assertEquals(1198, fetched.size)                // already-saved emails aren't read again
+        assertEquals(1, fetched.count { it == "m600" }) // the refused one is read once it works
+        assertTrue("saved in groups: $saves", saves.size > 10 && saves.all { it <= 20 })
+        assertEquals(saves.sum(), r.added)
+    }
+}

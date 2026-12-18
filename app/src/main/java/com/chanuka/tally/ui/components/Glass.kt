@@ -87,7 +87,7 @@ fun GlassBackground(modifier: Modifier = Modifier) {
                     val rw = sw * 1.52f; val rh = 470.dp.toPx() * scale
                     val left = sw - rw + sw * 0.15f; val top = -55.dp.toPx() * scale
                     withTransform({ rotate(-19f, Offset(left + rw / 2, top + rh / 2)); translate(left, top) }) {
-                        drawSilk(Size(rw, rh), stops, alpha = 0.37f)
+                        drawSilk(Size(rw, rh), stops, alpha = 0.22f)
                     }
                 }
                 onDrawBehind {

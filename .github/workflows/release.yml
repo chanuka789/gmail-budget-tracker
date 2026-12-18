@@ -2,11 +2,16 @@ name: Release APK
 
 # Run it from the Actions tab ("Run workflow"), or push a tag like v0.1.0.
 # Pushing the test-release branch publishes a test pre-release.
+# Pushing the final-release branch publishes the version in the VERSION file.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for a final release, for example 1.0.0"
+        required: false
   push:
     tags: ['v*']
-    branches: [test-release]
+    branches: [test-release, final-release]
 
 permissions:
   contents: write
@@ -26,9 +31,15 @@ jobs:
       - name: Version
         id: version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          if [[ -n "${{ github.event.inputs.version }}" ]]; then
+            NAME="${{ github.event.inputs.version }}"
+            TAG="v${NAME}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             NAME="${GITHUB_REF#refs/tags/v}"
             TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ "${GITHUB_REF}" == refs/heads/final-release ]]; then
+            NAME="$(tr -d '[:space:]' < VERSION)"
+            TAG="v${NAME}"
           elif [[ "${GITHUB_REF}" == refs/heads/test-release ]]; then
             NAME="0.1.0-test.${GITHUB_RUN_NUMBER}"
             TAG="v${NAME}"
@@ -80,6 +91,6 @@ jobs:
           prerelease: ${{ contains(steps.version.outputs.name, '-') }}
           files: Tally-*.apk
           body: |
-            ${{ contains(steps.version.outputs.name, '-') && 'Test build for review. Sample data only.' || '' }}
+            ${{ contains(steps.version.outputs.name, '-') && 'Test build for review.' || 'Tally final release.' }}
             Download the APK below and open it on your phone to install.
             ${{ env.SIGNED == 'true' && 'Signed release build.' || 'Debug build (signing key not added yet).' }}

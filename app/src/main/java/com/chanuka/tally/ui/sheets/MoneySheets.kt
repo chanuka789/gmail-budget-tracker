@@ -53,10 +53,16 @@ fun AddSpendSheet(onDismiss: () -> Unit) {
     val bankAccounts = tally.accounts.filter { it.kind == com.chanuka.tally.domain.AccountKind.Bank && it.id > 0 }
     var fromAccount by remember { mutableStateOf<Long?>(null) }
     val value = parseAmount(amount)
+    var tried by remember { mutableStateOf(false) }
+    val missing = when {
+        value == null -> "Add the amount."
+        category == null -> "Choose a category."
+        else -> null
+    }
 
     TallySheet(onDismiss) {
         SheetTitle("Add a spend", "Cash comes out of your cash wallet.")
-        TallyField(amount, { amount = it }, "Amount", number = true, hint = "0.00")
+        TallyField(amount, { amount = it }, "Amount", number = true, hint = "0.00", error = amountError(amount, value))
         Spacer(Modifier.height(12.dp))
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(16.dp))
@@ -78,6 +84,7 @@ fun AddSpendSheet(onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Add ${value?.let { formatQar(tally.inQar(it, currency)) } ?: "spend"}", {
+            tried = true
             val c = category ?: return@PrimaryButton
             val v = value ?: return@PrimaryButton
             scope.launch {
@@ -85,7 +92,8 @@ fun AddSpendSheet(onDismiss: () -> Unit) {
                 snackbar.showSnackbar("Added ${c.label} spend")
             }
             onDismiss()
-        }, Modifier.fillMaxWidth(), enabled = value != null && category != null)
+        }, Modifier.fillMaxWidth())
+        MissingNote(if (tried) missing else null)
     }
 }
 
@@ -104,7 +112,7 @@ fun BudgetsSheet(onDismiss: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Text(c.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 val v = values.getValue(c)
-                TallyField(v.value, { v.value = it }, "QAR", Modifier.width(132.dp), number = true)
+                TallyField(v.value, { v.value = it }, "QAR", Modifier.width(132.dp), number = true, error = amountError(v.value, parseAmount(v.value)))
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -197,7 +205,7 @@ fun SplitCashSheet(w: Purchase, onDismiss: () -> Unit) {
             if (i > 0) ThinDivider(Modifier.padding(vertical = 8.dp))
             CategoryChoices(c) { parts[i] = it to v }
             Spacer(Modifier.height(8.dp))
-            TallyField(v, { parts[i] = c to it }, "Amount in QAR", number = true)
+            TallyField(v, { parts[i] = c to it }, "Amount in QAR", number = true, error = amountError(v, parseAmount(v)))
         }
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Add another part", { parts.add(Category.Transport to "") }, Modifier.fillMaxWidth())

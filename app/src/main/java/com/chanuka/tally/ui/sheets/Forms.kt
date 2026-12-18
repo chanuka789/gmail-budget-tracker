@@ -82,8 +82,11 @@ fun TallyField(
     )
 }
 
-/** Reads a typed amount like "1,250.50"; null when it isn't a positive number. */
-fun parseAmount(s: String): Double? = s.replace(",", "").trim().toDoubleOrNull()?.takeIf { it > 0 && it < 100_000_000 }
+/** Reads a typed amount like "1,250.50" or "258. 67"; null when it isn't a positive number. */
+fun parseAmount(s: String): Double? = com.chanuka.tally.domain.Amounts.read(s)
+
+/** Message under an amount box once something is typed that isn't a number. */
+fun amountError(s: String, value: Double?): String? = if (s.isNotBlank() && value == null) "Type a number, like 258.67" else null
 
 @Composable
 fun Choice(text: String, selected: Boolean, onClick: () -> Unit, dot: androidx.compose.ui.graphics.Color? = null) {
@@ -196,4 +199,16 @@ fun SheetTitle(title: String, subtitle: String? = null) {
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Shown under Save after it's pressed with something missing, so the button never just sits there. */
+@Composable
+fun MissingNote(text: String?) {
+    if (text == null) return
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    )
 }

@@ -353,7 +353,16 @@ private fun GmailBanner(tally: TallyState, onScan: () -> Unit) {
             "New receipts can't be read until you do.",
             BannerKind.Error, action = "Sign in", onAction = tally.connectGmail,
         )
-        is GmailState.Error -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Try again", onAction = tally.checkNow)
+        is GmailState.Error -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            when {
+                g.fixUrl != null -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Open Google Cloud") {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(g.fixUrl))) }
+                }
+                g.signInAgain -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Sign in again", onAction = tally.connectGmail)
+                else -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Try again", onAction = tally.checkNow)
+            }
+        }
         is GmailState.Connected -> if (tally.purchases.isEmpty()) TallyBanner(
             "No receipts found yet",
             "Gmail is connected. Scan older emails to bring in past months.",

@@ -94,8 +94,13 @@ fun ScanSheet(onDismiss: () -> Unit) {
             }
         }
         Spacer(Modifier.height(20.dp))
-        PrimaryButton(if (running) "Scanning…" else if (pending != null && pending == from to to) "Carry on scanning" else "Start scan", { repo?.scanRange(from, to) },
-            Modifier.fillMaxWidth(), enabled = connected && !running && !to.isBefore(from) && repo != null)
+        if (running) {
+            // Stop at any time: what was found stays, and Start scan carries on from there.
+            SecondaryButton("Stop scan", { repo?.stopScan() }, Modifier.fillMaxWidth(), danger = true)
+        } else {
+            PrimaryButton(if (pending != null && pending == from to to) "Carry on scanning" else "Start scan", { repo?.scanRange(from, to) },
+                Modifier.fillMaxWidth(), enabled = connected && !to.isBefore(from) && repo != null)
+        }
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Close", { repo?.clearScan(); onDismiss() }, Modifier.fillMaxWidth())
     }

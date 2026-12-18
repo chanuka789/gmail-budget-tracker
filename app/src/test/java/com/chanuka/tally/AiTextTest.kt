@@ -45,7 +45,8 @@ class AiTextTest {
         assertTrue(u.contains("Food 800"))
     }
 
-    @Test fun syncAsksDeepSeekOnlyWhenUnsure() = runTest {
+    /** DeepSeek reads every payment email; Uber's own emails are skipped before it (Uber counts from the CBQ alert). */
+    @Test fun syncAsksDeepSeekForEveryPaymentEmailButNotUbers() = runTest {
         var asked = 0
         val api = ChatApi { _, _ -> asked++; """{"is_receipt":true,"merchant":"Mystery Shop","amount":75,"currency":"QAR","category":"Shopping","domain":"mystery.qa"}""" }
         val mail = object : MailSource {
@@ -60,7 +61,7 @@ class AiTextTest {
         val r = GmailSync(mail, PurchaseStore { saved += it; it.size }, ZoneId.of("Asia/Qatar"), Assistant(api),
             rules = mapOf("mysteryshop" to Category.Groceries)).run(null)
         assertEquals(1, asked)
-        assertEquals(2, r.added)
+        assertEquals(1, r.added)
         val b = saved.first { it.sourceKey == "gmail:b" }
         assertEquals("Groceries", b.category)
         assertEquals("mystery.qa", b.domain)
@@ -71,11 +72,11 @@ class AiTextTest {
 class RangeScanTest {
     @Test fun rangeScanSkipsKnownEmailsAndLetsDeepSeekReadTheRest() = kotlinx.coroutines.test.runTest {
         var asked = 0
-        val api = com.chanuka.tally.data.ai.ChatApi { _, _ -> asked++; """{"is_receipt":true,"merchant":"Uber","amount":30,"currency":"QAR","category":"Transport","domain":"uber.com"}""" }
+        val api = com.chanuka.tally.data.ai.ChatApi { _, _ -> asked++; """{"is_receipt":true,"merchant":"Careem","amount":30,"currency":"QAR","category":"Transport","domain":"careem.com"}""" }
         val mail = object : com.chanuka.tally.data.gmail.MailSource {
             var q = ""
             override suspend fun search(query: String, max: Int): List<String> { q = query; return listOf("old", "new") }
-            override suspend fun fetch(id: String) = com.chanuka.tally.domain.parse.EmailIn(id, "Uber Receipts <noreply@uber.com>", "Your trip receipt", "Total QAR 23.50", 1_765_000_000_000)
+            override suspend fun fetch(id: String) = com.chanuka.tally.domain.parse.EmailIn(id, "Careem <receipts@careem.com>", "Your ride receipt", "Total paid QAR 30.00", 1_765_000_000_000)
         }
         val saved = mutableListOf<com.chanuka.tally.data.db.PurchaseEntity>()
         val r = com.chanuka.tally.data.sync.GmailSync(mail, com.chanuka.tally.data.sync.PurchaseStore { saved += it; it.size },

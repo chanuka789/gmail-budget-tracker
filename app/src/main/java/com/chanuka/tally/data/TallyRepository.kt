@@ -371,12 +371,25 @@ class TallyRepository private constructor(private val context: Context) {
     fun scanRange(from: LocalDate, to: LocalDate) {
         if (_scan.value?.running == true) return
         // Remembered until it finishes, so a scan stopped by Android carries on by itself later.
-        prefsSp.edit().putLong(KEY_SCAN_FROM, from.toEpochDay()).putLong(KEY_SCAN_TO, to.toEpochDay()).apply()
+        prefsSp.edit().putLong(KEY_SCAN_FROM, from.toEpochDay()).putLong(KEY_SCAN_TO, to.toEpochDay()).remove(KEY_SCAN_STOPPED).apply()
         _scan.value = ScanState(true, 0, 0)
         scanJob = scope.launch { gmailJob.withLock { scanLocked(from, to) } }
     }
 
     private var scanJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Stops the scan now, at your word. What it already found stays in Tally; Start scan again with the same dates carries on
+     * where it stopped. Tally doesn't carry on by itself after you stop it.
+     */
+    fun stopScan() {
+        val now = _scan.value ?: return
+        if (!now.running) return
+        prefsSp.edit().putBoolean(KEY_SCAN_STOPPED, true).apply()
+        scanJob?.cancel()
+        _scan.value = ScanState(false, now.done, now.total, alreadyRead = now.alreadyRead,
+            message = "You stopped the scan after reading ${now.done} of ${now.total} new emails. What it found is saved. Start it again to carry on from there.")
+    }
 
     /** The dates of a scan that hasn't finished yet, if there is one. */
     fun pendingScan(): Pair<LocalDate, LocalDate>? {
@@ -387,7 +400,7 @@ class TallyRepository private constructor(private val context: Context) {
     /** Carries on a scan that stopped (the app was closed or Gmail asked for a pause). */
     fun resumeScan(): Boolean {
         val (from, to) = pendingScan() ?: return false
-        if (_scan.value?.running == true || !isConnected()) return false
+        if (_scan.value?.running == true || !isConnected() || prefsSp.getBoolean(KEY_SCAN_STOPPED, false)) return false
         scanRange(from, to)
         return true
     }
@@ -432,7 +445,7 @@ class TallyRepository private constructor(private val context: Context) {
                 )
                 if (!isConnected()) prefsSp.edit().putBoolean(KEY_CONNECTED, true).apply()
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _scan.value = ScanState(false, 0, 0, message = "The scan stopped when Tally closed. What was found is saved, and Tally carries on by itself the next time it checks Gmail.")
+                if (!prefsSp.getBoolean(KEY_SCAN_STOPPED, false)) _scan.value = ScanState(false, 0, 0, message = "The scan stopped when Tally closed. What was found is saved, and Tally carries on by itself the next time it checks Gmail.")
                 throw e
             } catch (_: AuthExpiredException) {
                 _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
@@ -1522,6 +1535,7 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_SCAN_TO = "scan_to"
         private const val KEY_GOAL_NAME = "goal_name"
         private const val KEY_AI_RETRY = "ai_retry_ids"
+        private const val KEY_SCAN_STOPPED = "scan_stopped_by_you"
         private const val KEY_AI_SAYS = "ai_duplicate_views"
         private const val KEY_BANK_FIXED = "bank_amounts_fixed_1_5"
         private const val KEY_CASH_KEEP = "cash_places_kept"

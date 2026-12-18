@@ -83,7 +83,7 @@ class FrameTimes {
             fling(10)
             report("Activity")
             device.executeShellCommand("dumpsys gfxinfo $pkg reset")
-            for (t in listOf("Subscriptions", "Settings", "Home", "Activity", "Home")) {
+            for (t in listOf("Subs", "Chat", "Settings", "Home", "Activity", "Home")) {
                 device.findObject(By.text(t))?.click()
                 device.waitForIdle(1_500)
             }

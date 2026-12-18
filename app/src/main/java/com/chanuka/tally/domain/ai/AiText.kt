@@ -23,11 +23,11 @@ object AiText {
         .replace(emails, "[email]")
         .take(4000)
 
-    val receiptSystem = """
+    val receiptSystem get() = """
         You read one email and decide if it records money the user just spent.
         Reply with JSON only: {"is_receipt": bool, "merchant": string, "amount": number,
         "currency": ISO code like "QAR", "USD", "LKR", "AED", "EUR", "GBP", "SAR" or "INR",
-        "category": one of ${Category.entries.joinToString("|") { it.name }},
+        "category": one of ${Category.entries.joinToString("|") { it.label }},
         "is_subscription": bool, "is_atm_withdrawal": bool, "card_last4": string or "",
         "domain": the merchant's own website like "netflix.com", or ""}.
         Rules:
@@ -64,7 +64,7 @@ object AiText {
         if (amount <= 0 || amount > 1_000_000) return null
         val code = o.str("currency")?.trim().orEmpty()
         val currency = Currency.normalize(code.ifBlank { "QAR" })
-        val category = Category.entries.firstOrNull { it.name.equals(o.str("category")?.trim(), true) } ?: Category.Other
+        val category = Category.find(o.str("category")) ?: Category.Other
         val merchant = o.str("merchant")?.trim()?.take(40)?.ifBlank { null } ?: return null
         val withdrawal = o.bool("is_atm_withdrawal") == true
         val last4 = o.str("card_last4")?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }

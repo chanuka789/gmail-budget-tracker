@@ -9,6 +9,7 @@ class TallyApplication : Application() {
         super.onCreate()
         Notifier.createChannels(this)
         runCatching { DailyWorker.schedule(this) }
+        runCatching { com.chanuka.tally.work.MailWorker.schedule(this) }
         AppHooks.install(this)
     }
 }

@@ -101,7 +101,7 @@ class FlowChecks {
     }
 
     @Test fun subscriptionAddThenRemove() {
-        tab("Subscriptions")
+        tab("Subs")
         tapIcon("Add a subscription")
         type("Name", "Test stream")
         type("Price", "39")

@@ -45,8 +45,9 @@ import kotlin.math.sin
  */
 fun Modifier.glass(shape: Shape, strong: Boolean = false, edge: Dp = 1.dp, elevation: Dp = 14.dp): Modifier = composed {
     val c = LocalTallyColors.current
-    val top = if (strong) c.cardTop.copy(alpha = (c.cardTop.alpha + 0.2f).coerceAtMost(0.96f)) else c.cardTop
-    val bottom = if (strong) c.cardBottom.copy(alpha = (c.cardBottom.alpha + 0.35f).coerceAtMost(0.92f)) else c.cardBottom
+    // At night a stronger card stays dark: a little more white turns it grey.
+    val top = if (strong) c.cardTop.copy(alpha = (c.cardTop.alpha + if (c.isDark) 0.05f else 0.2f).coerceAtMost(0.96f)) else c.cardTop
+    val bottom = if (strong) c.cardBottom.copy(alpha = (c.cardBottom.alpha + if (c.isDark) 0.06f else 0.35f).coerceAtMost(0.92f)) else c.cardBottom
     this
         .shadow(if (c.isDark) 0.dp else elevation, shape, clip = false, ambientColor = c.shadow, spotColor = c.shadow)
         .background(Brush.linearGradient(listOf(top, bottom), start = Offset.Zero, end = Offset.Infinite), shape)

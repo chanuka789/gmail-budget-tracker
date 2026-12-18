@@ -133,9 +133,14 @@ fun Choice(text: String, selected: Boolean, onClick: () -> Unit, dot: Color? = n
 
 @Composable
 fun CategoryChoices(selected: Category?, onSelect: (Category) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    // Read so the chips redraw when you add a category.
+    com.chanuka.tally.ui.LocalTally.current.categories.size
     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Category.entries.forEach { c -> Choice(c.label, c == selected, { onSelect(c) }, dot = c.color) }
+        Choice("+ New", false, { adding = true })
     }
+    if (adding) CategoryEditSheet(null) { made -> adding = false; made?.let(onSelect) }
 }
 
 /** Currency picker as the design's segmented switch: QAR · USD · LKR · AED. */

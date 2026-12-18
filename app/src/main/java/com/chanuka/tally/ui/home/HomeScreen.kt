@@ -84,6 +84,8 @@ import com.chanuka.tally.ui.components.color
 import com.chanuka.tally.ui.components.enterOnce
 import com.chanuka.tally.ui.components.glass
 import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.components.shown
+import com.chanuka.tally.ui.components.shownExact
 import com.chanuka.tally.ui.components.exact
 import com.chanuka.tally.ui.components.pressable
 import com.chanuka.tally.ui.theme.LocalReduceMotion
@@ -189,7 +191,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                             )
                         }
                         period.wholeYear && summary.total > 0 -> Text(
-                            "About QAR ${money(summary.total / yearBars.count { it > 0 }.coerceAtLeast(1))} a month",
+                            "About ${shown(summary.total / yearBars.count { it > 0 }.coerceAtLeast(1))} a month",
                             style = MaterialTheme.typography.bodyMedium, color = c.soft,
                         )
                         else -> Text("${inPeriod.size} recorded ${if (inPeriod.size == 1) "payment" else "payments"}", style = MaterialTheme.typography.bodyMedium, color = c.soft)
@@ -238,6 +240,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 item { Breakdown(summary.byCategory, onSeeAll, Modifier.enterOnce(4)) }
                 if (!period.wholeYear) {
                     item { BudgetsCard(budgets, Modifier.enterOnce(5)) { sheet = "budgets" } }
+                    item { MonthCompareCard(all, period.month, Modifier.enterOnce(5)) }
+                    item { SavingsGoalCard(Modifier.enterOnce(6)) { sheet = "goal" } }
                 }
                 if (!period.wholeYear && period.month.isBefore(current)) {
                     item { MonthlySummaryCard(period.month, Modifier.enterOnce(6)) }
@@ -259,6 +263,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
     }
     when (sheet) {
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet { sheet = null }
+        "goal" -> com.chanuka.tally.ui.sheets.SavingsGoalSheet { sheet = null }
         "scan" -> com.chanuka.tally.ui.sheets.ScanSheet { sheet = null }
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet { sheet = null }
         "gmail" -> GmailSheet(tally, onScan = { sheet = "scan" }) { sheet = null }
@@ -303,7 +308,7 @@ private fun Breakdown(byCategory: List<CategoryTotal>, onPayments: () -> Unit, m
         }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)) {
             Text("${shown.size} ${if (shown.size == 1) "category" else "categories"}", style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.weight(1f))
-            Text("QAR ${money(total)}", style = MaterialTheme.typography.labelMedium.merge(Tabular), color = c.ink)
+            Text(shown(total), style = MaterialTheme.typography.labelMedium.merge(Tabular), color = c.ink)
         }
         val visible = if (expanded || shown.size <= 3) shown else shown.take(3)
         Column(Modifier.animateContentSize(tween(300, easing = FastOutSlowInEasing))) {
@@ -341,7 +346,7 @@ private fun SplitLine(ct: CategoryTotal, total: Double, selected: Boolean, onCli
         CategoryIcon(ct.category, 36.dp)
         Spacer(Modifier.width(10.dp))
         Text(ct.category.label, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(money(ct.amount), style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp).merge(Tabular), color = c.ink)
+        Text(money(com.chanuka.tally.domain.Display.of(ct.amount)), style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp).merge(Tabular), color = c.ink)
         Text(share(ct.amount, total), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = c.soft, modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
@@ -381,7 +386,7 @@ private fun BudgetBar(use: BudgetUse, index: Int) {
     Column(Modifier.padding(top = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text(use.category.label, style = MaterialTheme.typography.titleSmall, color = c.ink, modifier = Modifier.weight(1f))
-            Text("QAR ${money(use.spent)} / ${money(use.limit)}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp).merge(Tabular), color = if (use.fraction >= 1f) c.dangerInk else c.soft)
+            Text("${shown(use.spent)} / ${money(com.chanuka.tally.domain.Display.of(use.limit))}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp).merge(Tabular), color = if (use.fraction >= 1f) c.dangerInk else c.soft)
         }
         Box(Modifier.padding(top = 7.dp).fillMaxWidth().height(7.dp).clip(RoundedCornerShape(10.dp)).background(c.track)) {
             Box(Modifier.fillMaxWidth(fill).height(7.dp).clip(RoundedCornerShape(9.dp)).background(bar))
@@ -480,7 +485,8 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
         is GmailState.Paused -> "Paused for a few minutes" to "Gmail asked Tally to wait. Everything found so far is saved, and Tally tries again by itself in 5 minutes."
         is GmailState.NeedsSignIn -> "Sign-in needed" to "Google asked you to sign in again before Tally can read new receipts."
         is GmailState.Error -> "Couldn't check Gmail" to g.message
-        is GmailState.Connected -> "Connected" to (g.lastSyncMillis?.let { "Last checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) + "." } ?: "Connected.")
+        is GmailState.Connected -> "Connected" to ((g.lastSyncMillis?.let { "Last checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) + ". " } ?: "") +
+            "Tally looks for new receipts about every 15 minutes. For older emails, use Scan older emails.")
     }
     com.chanuka.tally.ui.components.TallySheet(onDismiss, title = "Gmail") {
         Spacer(Modifier.height(8.dp))
@@ -543,7 +549,7 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
         title = p.merchant,
         subtitle = (if (p.isWithdrawal) "Cash withdrawal" else p.category.label) + if (showDate) " · ${p.date.format(dayFormat)}" else "",
         leading = { MerchantLogo(p.merchant, p.category, domain = p.domain) },
-        value = (if (p.isWithdrawal) "→ " else "") + "QAR " + exact(p.amount),
+        value = (if (p.isWithdrawal) "→ " else "") + shownExact(p.amount),
         trailing = if (p.needsCheck) ({ Box(Modifier.size(8.dp).background(Color(0xFFD9A443), RoundedCornerShape(50))) }) else null,
         onClick = onClick,
         modifier = modifier,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the published Tally 1.0.0, then the new signed build over it.
+# Installs the last published Tally (1.2.2), then the new signed build over it.
 # Passes only if Android accepts it as an update (same key, higher version).
 set -euo pipefail
 adb uninstall com.chanuka.tally >/dev/null 2>&1 || true

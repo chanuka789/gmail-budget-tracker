@@ -93,7 +93,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                         modifier = Modifier.size(28.dp).clip(RoundedCornerShape(50)).pressable { hidden = !hidden }.padding(4.dp),
                     )
                 }
-                if (hidden) Text("QAR ••••••", style = MaterialTheme.typography.displayLarge, color = c.ink, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+                if (hidden) Text("${com.chanuka.tally.domain.Display.currency} ••••••", style = MaterialTheme.typography.displayLarge, color = c.ink, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
                 else AmountText(tally.netWorthQar, Modifier.padding(top = 2.dp, bottom = 6.dp))
                 Text(
                     "${accounts.size} ${if (accounts.size == 1) "account" else "accounts"} · No bank connection",
@@ -111,7 +111,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                         a.name,
                         subtitle = when {
                             a.kind == AccountKind.Cash -> "Cash on hand"
-                            a.currency != "QAR" -> "≈ QAR ${if (hidden) "••••" else exact(tally.inQar(bal, a.currency))}"
+                            a.currency != com.chanuka.tally.domain.Display.currency -> "≈ ${com.chanuka.tally.domain.Display.currency} ${if (hidden) "••••" else exact(com.chanuka.tally.domain.Display.of(tally.inQar(bal, a.currency)))}"
                             a.cardLast4 != null -> "•••• ${a.cardLast4}"
                             else -> "Since ${a.openingDate.format(dateFormat)}"
                         },

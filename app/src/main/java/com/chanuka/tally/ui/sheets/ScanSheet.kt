@@ -34,8 +34,10 @@ fun ScanSheet(onDismiss: () -> Unit) {
     val repo = tally.repo
     val flow = remember(repo) { repo?.scan ?: MutableStateFlow(null) }
     val scan by flow.collectAsState()
-    var from by remember { mutableStateOf(LocalDate.now().minusMonths(3).withDayOfMonth(1)) }
-    var to by remember { mutableStateOf(LocalDate.now()) }
+    // A scan that stopped part-way opens with its own dates, so starting it again carries on.
+    val pending = remember(repo) { repo?.pendingScan() }
+    var from by remember { mutableStateOf(pending?.first ?: LocalDate.now().minusMonths(3).withDayOfMonth(1)) }
+    var to by remember { mutableStateOf(pending?.second ?: LocalDate.now()) }
     val connected = tally.gmail !is GmailState.NotConnected
     val running = scan?.running == true
 
@@ -58,7 +60,7 @@ fun ScanSheet(onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Up to 400 emails per scan. Each email DeepSeek reads uses a little of your DeepSeek balance.",
+            "Emails already in Tally are skipped, so a scan that stopped carries on where it was. Each email DeepSeek reads uses a little of your DeepSeek balance.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -66,7 +68,7 @@ fun ScanSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             if (s.running) {
                 Text(
-                    if (s.total == 0) "Looking for emails…" else "Reading ${s.done} of ${s.total} emails…",
+                    if (s.total == 0) "Looking for emails…" else "Reading ${s.done} of ${s.total} new emails…",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -85,13 +87,14 @@ fun ScanSheet(onDismiss: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                if (s.alreadyRead > 0) Text("${s.alreadyRead} emails were already in Tally and are skipped.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("You can close this; the scan keeps going.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (s.message != null) {
                 TallyBanner(if (s.added > 0) "Scan finished" else "Scan done", s.message, if (s.added > 0) BannerKind.Success else BannerKind.Info)
             }
         }
         Spacer(Modifier.height(20.dp))
-        PrimaryButton(if (running) "Scanning…" else "Start scan", { repo?.scanRange(from, to) },
+        PrimaryButton(if (running) "Scanning…" else if (pending != null && pending == from to to) "Carry on scanning" else "Start scan", { repo?.scanRange(from, to) },
             Modifier.fillMaxWidth(), enabled = connected && !running && !to.isBefore(from) && repo != null)
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Close", { repo?.clearScan(); onDismiss() }, Modifier.fillMaxWidth())

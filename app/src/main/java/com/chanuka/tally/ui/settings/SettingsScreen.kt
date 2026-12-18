@@ -123,7 +123,10 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item {
             Group("Money", 3) {
                 Row(com.chanuka.tally.ui.theme.Lucide.ChartPie, "Budgets", if (tally.budgets.isEmpty()) "None yet" else "${tally.budgets.size} categories", onClick = { sheet = "budgets" })
-                Row(com.chanuka.tally.ui.theme.Lucide.Coins, "Currencies", "QAR · also USD, LKR, AED", onClick = { sheet = "rates" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Tag, "Categories", if (tally.categories.isEmpty()) "8 built in · add your own" else "8 built in · ${tally.categories.size} of yours", onClick = { sheet = "categories" })
+                Row(com.chanuka.tally.ui.theme.Lucide.CircleDollarSign, "Show amounts in", p.mainCurrency, onClick = { sheet = "currency" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Target, "Savings goal", tally.goal?.let { "${it.name} · ${com.chanuka.tally.ui.components.shown(it.target)}" } ?: "None yet", onClick = { sheet = "goal" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Coins, "Currencies", "Daily rates for QAR, USD, LKR, AED", onClick = { sheet = "rates" })
             }
         }
         item {
@@ -210,6 +213,9 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "aitest" -> com.chanuka.tally.ui.sheets.DeepSeekTestSheet(close)
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
+        "currency" -> com.chanuka.tally.ui.sheets.ShownCurrencySheet(close)
+        "categories" -> com.chanuka.tally.ui.sheets.CategoriesSheet(close)
+        "goal" -> com.chanuka.tally.ui.sheets.SavingsGoalSheet(close)
         "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)
         "scan" -> com.chanuka.tally.ui.sheets.ScanSheet(close)
         "listener" -> {

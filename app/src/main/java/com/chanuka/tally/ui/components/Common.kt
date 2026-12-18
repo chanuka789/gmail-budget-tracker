@@ -90,6 +90,8 @@ val Category.icon: ImageVector
         Category.Transport -> Lucide.CarFront
         Category.Subscriptions -> Lucide.Repeat2
         Category.Other -> Lucide.Ellipsis
+        // Your own categories share one icon; their colour tells them apart.
+        else -> Lucide.Tag
     }
 
 /** Tile colour for a category: the tone mixed 16% into white (or into the dark page at night). */
@@ -290,6 +292,12 @@ fun ThinDivider(modifier: Modifier = Modifier) =
 /** Whole numbers with thousands commas, like 4,657. */
 fun money(v: Double): String = NumberFormat.getIntegerInstance(Locale.US).format(v.roundToLong())
 
+/** A QAR amount in the shown currency, whole numbers: "QAR 1,240" or "USD 341". */
+fun shown(qar: Double): String = com.chanuka.tally.domain.Display.currency + " " + money(com.chanuka.tally.domain.Display.of(qar))
+
+/** A QAR amount in the shown currency, with cents when there are any. */
+fun shownExact(qar: Double): String = com.chanuka.tally.domain.Display.currency + " " + exact(com.chanuka.tally.domain.Display.of(qar))
+
 /** Exact amount for a single payment or balance: "258.67", or "65" when there are no cents. */
 fun exact(v: Double): String {
     val cents = kotlin.math.round(v * 100) / 100
@@ -303,7 +311,8 @@ fun exact(v: Double): String {
 fun AmountText(
     amount: Double,
     modifier: Modifier = Modifier,
-    currency: String = "QAR",
+    /** Leave out for a QAR amount: it is shown in the currency chosen in Settings. */
+    currency: String? = null,
     size: TextUnit = 46.sp,
     color: Color = LocalTallyColors.current.ink,
     animate: Boolean = true,
@@ -311,16 +320,18 @@ fun AmountText(
     cents: Boolean = false,
 ) {
     val reduce = LocalReduceMotion.current
-    val anim = remember { Animatable(if (reduce || !animate) amount.toFloat() else 0f) }
-    LaunchedEffect(amount) {
-        if (reduce || !animate) anim.snapTo(amount.toFloat()) else anim.animateTo(amount.toFloat(), tween(850, easing = FastOutSlowInEasing))
+    val code = currency ?: com.chanuka.tally.domain.Display.currency
+    val value = if (currency == null) com.chanuka.tally.domain.Display.of(amount) else amount
+    val anim = remember { Animatable(if (reduce || !animate) value.toFloat() else 0f) }
+    LaunchedEffect(value) {
+        if (reduce || !animate) anim.snapTo(value.toFloat()) else anim.animateTo(value.toFloat(), tween(850, easing = FastOutSlowInEasing))
     }
     val big = MaterialTheme.typography.displayLarge.copy(fontSize = size, letterSpacing = (-size.value * 0.054f).sp, lineHeight = (size.value * 1.2f).sp).merge(Tabular)
     Text(
         buildAnnotatedString {
-            withStyle(SpanStyle(fontSize = (size.value * 0.46f).sp, letterSpacing = (-0.7).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(600))) { append(currency) }
+            withStyle(SpanStyle(fontSize = (size.value * 0.46f).sp, letterSpacing = (-0.7).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(600))) { append(code) }
             append(" ")
-            append(if (cents && !anim.isRunning) exact(amount) else money(anim.value.toDouble()))
+            append(if (cents && !anim.isRunning) exact(value) else money(anim.value.toDouble()))
         },
         style = big, color = color, modifier = modifier,
     )
@@ -330,9 +341,10 @@ fun AmountText(
 @Composable
 fun AnimatedAmount(amount: Double, style: TextStyle, color: Color = LocalTallyColors.current.ink, modifier: Modifier = Modifier) {
     val reduce = LocalReduceMotion.current
-    val anim = remember { Animatable(if (reduce) amount.toFloat() else 0f) }
-    LaunchedEffect(amount) { if (reduce) anim.snapTo(amount.toFloat()) else anim.animateTo(amount.toFloat(), tween(850, easing = FastOutSlowInEasing)) }
-    Text("QAR " + money(anim.value.toDouble()), style = style.merge(Tabular), color = color, modifier = modifier)
+    val value = com.chanuka.tally.domain.Display.of(amount)
+    val anim = remember { Animatable(if (reduce) value.toFloat() else 0f) }
+    LaunchedEffect(value) { if (reduce) anim.snapTo(value.toFloat()) else anim.animateTo(value.toFloat(), tween(850, easing = FastOutSlowInEasing)) }
+    Text(com.chanuka.tally.domain.Display.currency + " " + money(anim.value.toDouble()), style = style.merge(Tabular), color = color, modifier = modifier)
 }
 
 /** Label on the left, value on the right. */

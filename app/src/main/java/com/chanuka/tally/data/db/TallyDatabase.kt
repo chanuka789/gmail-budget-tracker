@@ -152,6 +152,10 @@ interface PurchaseDao {
     @Query("UPDATE purchases SET category = :category WHERE LOWER(merchant) = LOWER(:merchant)")
     suspend fun recategorize(merchant: String, category: String): Int
 
+    /** A removed category's payments move to another one. */
+    @Query("UPDATE purchases SET category = :to WHERE category = :from")
+    suspend fun moveCategory(from: String, to: String): Int
+
     @Query("SELECT COUNT(*) FROM purchases")
     suspend fun count(): Int
 
@@ -171,6 +175,8 @@ interface MoneyDao {
     @Query("SELECT * FROM budgets") fun observeBudgets(): Flow<List<BudgetEntity>>
     @Upsert suspend fun saveBudget(b: BudgetEntity)
     @Query("DELETE FROM budgets WHERE category = :category") suspend fun deleteBudget(category: String)
+    @Query("UPDATE subscriptions SET category = :to WHERE category = :from") suspend fun moveSubscriptions(from: String, to: String)
+    @Query("DELETE FROM merchant_rules WHERE category = :category") suspend fun deleteRulesFor(category: String)
 
     @Query("SELECT * FROM accounts ORDER BY kind DESC, id") fun observeAccounts(): Flow<List<AccountEntity>>
     @Query("SELECT * FROM accounts") suspend fun accounts(): List<AccountEntity>

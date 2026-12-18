@@ -8,13 +8,12 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.chanuka.tally.data.GmailState
 import com.chanuka.tally.data.TallyRepository
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
- * The daily check: reads new receipts, updates rates, joins duplicates, then sends
+ * The daily check: updates rates, joins duplicates, then sends
  * budget, renewal and deposit reminders, makes the backup and refreshes the widgets.
  * Runs about twice a day, only with internet. Opening the app also checks right away.
  */
@@ -22,24 +21,9 @@ class DailyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result {
         val repo = TallyRepository.get(applicationContext)
         val prefs = repo.prefs.value
-        if (repo.isConnected()) {
-            repo.sync()
-            when (val g = repo.gmail.value) {
-                is GmailState.Connected -> if (g.lastAdded > 0) Notifier.show(
-                    applicationContext, Notifier.Kind.Purchase, 1,
-                    "${g.lastAdded} new ${if (g.lastAdded == 1) "purchase" else "purchases"}",
-                    "Tally found them in your Gmail receipts.", prefs,
-                )
-                is GmailState.NeedsSignIn -> Notifier.show(
-                    applicationContext, Notifier.Kind.Problem, 2,
-                    "Sign in to Gmail again", "Tally can't read new receipts until you do. Open Tally to fix it.", prefs,
-                )
-                else -> Unit
-            }
-        } else {
-            repo.refreshRatesIfOld()
-            repo.afterNewPurchases()
-        }
+        // New emails are read every 15 minutes by MailWorker; this check does the rest of the day's jobs.
+        repo.refreshRatesIfOld()
+        repo.afterNewPurchases()
         repo.newAlerts().forEach { a ->
             val kind = when (a.kind) { "Budget" -> Notifier.Kind.Budget; "Renewal" -> Notifier.Kind.Renewal; else -> Notifier.Kind.Deposit }
             Notifier.show(applicationContext, kind, a.key.hashCode(), a.title, a.text, prefs)

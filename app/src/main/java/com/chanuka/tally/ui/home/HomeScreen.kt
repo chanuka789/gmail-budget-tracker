@@ -84,6 +84,7 @@ import com.chanuka.tally.ui.components.color
 import com.chanuka.tally.ui.components.enterOnce
 import com.chanuka.tally.ui.components.glass
 import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.components.exact
 import com.chanuka.tally.ui.components.pressable
 import com.chanuka.tally.ui.theme.LocalReduceMotion
 import com.chanuka.tally.ui.theme.LocalTallyColors
@@ -513,7 +514,7 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
         title = p.merchant,
         subtitle = (if (p.isWithdrawal) "Cash withdrawal" else p.category.label) + if (showDate) " · ${p.date.format(dayFormat)}" else "",
         leading = { MerchantLogo(p.merchant, p.category, domain = p.domain) },
-        value = (if (p.isWithdrawal) "→ " else "") + "QAR " + money(p.amount),
+        value = (if (p.isWithdrawal) "→ " else "") + "QAR " + exact(p.amount),
         trailing = if (p.needsCheck) ({ Box(Modifier.size(8.dp).background(Color(0xFFD9A443), RoundedCornerShape(50))) }) else null,
         onClick = onClick,
         modifier = modifier,

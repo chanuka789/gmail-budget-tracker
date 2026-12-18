@@ -232,7 +232,7 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             if (p.isWithdrawal) Pill("Cash withdrawal", c.accent)
             else Pill(p.category.label, p.category.inkColor(), background = p.category.tileColor())
             Spacer(Modifier.height(6.dp))
-            AmountText(p.amount, size = 46.sp)
+            AmountText(p.amount, size = 46.sp, cents = true)
             if (p.currency != "QAR") {
                 Text("Charged as ${p.currency} ${"%,.2f".format(p.originalAmount)}", style = MaterialTheme.typography.bodyMedium, color = c.soft)
             }

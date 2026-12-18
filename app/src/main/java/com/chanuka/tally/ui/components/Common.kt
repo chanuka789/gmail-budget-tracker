@@ -291,6 +291,12 @@ fun ThinDivider(modifier: Modifier = Modifier) =
 /** Whole numbers with thousands commas, like 4,657. */
 fun money(v: Double): String = NumberFormat.getIntegerInstance(Locale.US).format(v.roundToLong())
 
+/** Exact amount for a single payment or balance: "258.67", or "65" when there are no cents. */
+fun exact(v: Double): String {
+    val cents = kotlin.math.round(v * 100) / 100
+    return if (cents % 1.0 == 0.0) money(cents) else String.format(Locale.US, "%,.2f", cents)
+}
+
 /**
  * The design's big amount: a small "QAR" then the number, which counts up when it first shows or changes.
  */
@@ -302,6 +308,8 @@ fun AmountText(
     size: TextUnit = 46.sp,
     color: Color = LocalTallyColors.current.ink,
     animate: Boolean = true,
+    /** Show cents once the count-up ends, for a single payment. */
+    cents: Boolean = false,
 ) {
     val reduce = LocalReduceMotion.current
     val anim = remember { Animatable(if (reduce || !animate) amount.toFloat() else 0f) }
@@ -313,7 +321,7 @@ fun AmountText(
         buildAnnotatedString {
             withStyle(SpanStyle(fontSize = (size.value * 0.46f).sp, letterSpacing = (-0.7).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(600))) { append(currency) }
             append(" ")
-            append(money(anim.value.toDouble()))
+            append(if (cents && !anim.isRunning) exact(amount) else money(anim.value.toDouble()))
         },
         style = big, color = color, modifier = modifier,
     )

@@ -322,7 +322,7 @@ private fun Modifier.com_chanuka_enter(i: Int): Modifier {
 private fun QuickChip(q: QuickAsk, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalTallyColors.current
     Row(
-        modifier.heightIn(min = 54.dp).pressable(onClick).glass(RoundedCornerShape(20.dp), elevation = 8.dp).padding(horizontal = 12.dp, vertical = 11.dp),
+        modifier.heightIn(min = 54.dp).pressable(onClick).glass(RoundedCornerShape(20.dp), elevation = 0.dp).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(28.dp).clip(CircleShape).background(c.iconTint), contentAlignment = Alignment.Center) {

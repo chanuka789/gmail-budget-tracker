@@ -181,8 +181,9 @@ class ChatChecks {
         val pages = com.chanuka.tally.data.pdf.PdfPages.render(context, bytes)
         assertEquals(1, pages.size)
         val bmp = BitmapFactory.decodeByteArray(pages[0], 0, pages[0].size)
-        assertEquals(1240, bmp.width)
-        assertTrue(bmp.height > 1700)
+        // Drawn 1240 wide, then kept at most 1600 on its long side for DeepSeek: an A4 page ends up 1131 x 1600.
+        assertEquals(1600, bmp.height)
+        assertTrue(bmp.width in 1100..1240)
     }
 
     private fun scrollTo(m: SemanticsMatcher) {
@@ -239,6 +240,7 @@ class ChatChecks {
 
     @Test fun amountsCanBeShownInAnotherCurrency() {
         tab("Settings")
+        scrollTo(hasText("Show amounts in"))
         tap(hasText("Show amounts in"))
         tap(hasText("USD"))
         tab("Home")

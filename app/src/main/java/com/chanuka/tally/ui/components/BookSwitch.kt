@@ -75,7 +75,8 @@ fun BookSwitch(book: Book, companyName: String, onChange: (Book) -> Unit, modifi
             .padding(4.dp),
     ) {
         val density = LocalDensity.current
-        val half = with(density) { (maxWidth / 2).toPx() }
+        val halfDp = maxWidth / 2
+        val half = with(density) { halfDp.toPx() }
         val pos = remember { Animatable(if (book == Book.Company) 1f else 0f) }
         // Moves to the chosen side when it changes from elsewhere (a tap, the chat, a restart).
         LaunchedEffect(book) {
@@ -99,7 +100,7 @@ fun BookSwitch(book: Book, companyName: String, onChange: (Book) -> Unit, modifi
         androidx.compose.foundation.layout.Box(
             Modifier
                 .offset { IntOffset((pos.value * half).roundToInt(), 0) }
-                .width(maxWidth / 2)
+                .width(halfDp)
                 .fillMaxHeight()
                 .shadow(if (c.isDark) 0.dp else 3.dp, RoundedCornerShape(22.dp), ambientColor = Color(0x1F93421F), spotColor = Color(0x1F93421F))
                 .background(Brush.verticalGradient(listOf(c.navActiveTop, c.navActiveBottom)), RoundedCornerShape(22.dp)),
@@ -110,7 +111,7 @@ fun BookSwitch(book: Book, companyName: String, onChange: (Book) -> Unit, modifi
                 val tint by animateColorAsState(if (near > 0.5f) c.navActiveInk else c.soft, tween(180), label = "book")
                 Row(
                     Modifier
-                        .width(maxWidth / 2)
+                        .width(halfDp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(22.dp))
                         .pressable(haptic = null) { choose(b) }

@@ -107,8 +107,9 @@ fun BookSwitch(book: Book, companyName: String, onChange: (Book) -> Unit, modifi
         )
         Row(Modifier.fillMaxSize().then(drag)) {
             Book.entries.forEach { b ->
-                val near = if (b == Book.Company) pos.value else 1f - pos.value
-                val tint by animateColorAsState(if (near > 0.5f) c.navActiveInk else c.soft, tween(180), label = "book")
+                // Only whether the pill is past half matters here, so sliding doesn't recompose the labels each frame.
+                val near by remember(b) { androidx.compose.runtime.derivedStateOf { (if (b == Book.Company) pos.value else 1f - pos.value) > 0.5f } }
+                val tint by animateColorAsState(if (near) c.navActiveInk else c.soft, tween(180), label = "book")
                 Row(
                     Modifier
                         .width(halfDp)

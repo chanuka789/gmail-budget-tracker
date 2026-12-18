@@ -1,5 +1,6 @@
 package com.chanuka.tally.ui.home
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -107,13 +108,15 @@ fun HeatmapCard(all: List<Purchase>, month: YearMonth, modifier: Modifier = Modi
                     Box(Modifier.weight(1f).aspectRatio(1f), contentAlignment = Alignment.Center) {
                         if (d != null) {
                             val order = (w * 7 + i) / 35f
-                            val shownLevel = if (reveal.value >= order) d.level else 0
                             val chosen = picked?.date == d.date
+                            // The reveal is read only while drawing, so the grid never recomposes while it plays.
                             Box(
                                 Modifier.fillMaxSize()
                                     .graphicsLayer { val k = ((reveal.value - order) * 4f).coerceIn(0f, 1f); scaleX = 0.7f + 0.3f * k; scaleY = 0.7f + 0.3f * k }
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(levels[shownLevel])
+                                    .drawBehind {
+                                        val lvl = if (reveal.value >= order) d.level else 0
+                                        drawRoundRect(levels[lvl], cornerRadius = androidx.compose.ui.geometry.CornerRadius(9.dp.toPx()))
+                                    }
                                     .let { if (chosen) it.border(2.dp, c.ink.copy(alpha = 0.7f), RoundedCornerShape(9.dp)) else it }
                                     .pressable { picked = d }
                                     .semantics { contentDescription = "${d.date.format(dayName)}: ${shown(d.amount)}" },
@@ -121,7 +124,7 @@ fun HeatmapCard(all: List<Purchase>, month: YearMonth, modifier: Modifier = Modi
                             ) {
                                 Text(
                                     d.date.dayOfMonth.toString(), style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp).merge(Tabular),
-                                    color = if (shownLevel >= 3) Color.White else c.soft,
+                                    color = if (d.level >= 3) Color.White else c.soft,
                                 )
                             }
                         }

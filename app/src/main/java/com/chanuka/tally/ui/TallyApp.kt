@@ -228,6 +228,8 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             val tabRoutes = Tab.entries.map { it.route }
             // Changing between Personal and Company dips the page and brings the other side up.
             val sideFade = remember { androidx.compose.animation.core.Animatable(1f) }
+            // The layer exists only while the fade plays, so the screens draw straight to the window the rest of the time.
+            val fading by remember { androidx.compose.runtime.derivedStateOf { sideFade.value < 1f } }
             var lastBook by remember { mutableStateOf(book) }
             LaunchedEffect(book) {
                 if (book != lastBook && !reduce) {
@@ -239,7 +241,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             NavHost(
                 navController = nav,
                 startDestination = Tab.Home.route,
-                modifier = Modifier.fillMaxSize().statusBarsPadding().graphicsLayer { alpha = sideFade.value; translationY = (1f - sideFade.value) * 18f },
+                modifier = Modifier.fillMaxSize().statusBarsPadding().let { m -> if (fading) m.graphicsLayer { alpha = sideFade.value; translationY = (1f - sideFade.value) * 18f } else m },
                 // Tabs cross-fade with a slight lift; pages like Accounts slide in from the side.
                 enterTransition = {
                     if (reduce) fadeIn(tween(0))

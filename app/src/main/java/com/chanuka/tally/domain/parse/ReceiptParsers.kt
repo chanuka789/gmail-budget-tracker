@@ -28,8 +28,9 @@ interface ReceiptReader {
  * against real receipts; until then the patterns are deliberately loose.
  */
 object ReceiptParsers {
-    private val amountBefore = Regex("""(?i)\b(QAR|QR\.?|USD|US\$|AED|LKR|Rs\.?)\s?([\d,]+(?:\.\d{1,2})?)""")
-    private val amountAfter = Regex("""(?i)([\d,]+(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR)\b""")
+    // A number always starts with a digit, so "Customer, QAR 500" isn't read as the number ",".
+    private val amountBefore = Regex("""(?i)\b(QAR|QR\.?|USD|US\$|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)""")
+    private val amountAfter = Regex("""(?i)(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR)\b""")
     private val card = Regex("""(?i)(?:ending(?:\s+with|\s+in)?|card\s+no\.?|x{2,}|\*{2,}|•{2,})\s*(\d{4})\b""")
     private val atMerchant = Regex("""(?i)\bat\s+([A-Za-z0-9][A-Za-z0-9 &'.*\-/]{1,40}?)(?=\s+on\b|\s+for\b|\s*[.,;]|\s*\n|$)""")
     private val totalLine = Regex("""(?im)^\s*(?:total|amount charged|grand total|you paid|total paid)\b[^\n\d]{0,20}?(.+)$""")

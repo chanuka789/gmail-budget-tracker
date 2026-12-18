@@ -72,7 +72,9 @@ class GmailSync(
             var r: ParsedReceipt? = ReceiptParsers.parse(email)
             var domain: String? = null
             val ask = assistant != null && aiProblem == null && aiCalls < maxAiCalls &&
-                (forceAi || r == null || !r!!.confident) && ReceiptParsers.looksLikeReceipt(email)
+                // A bank alert names the shop but not its category, so DeepSeek sorts it too.
+                (forceAi || r == null || !r!!.confident || (r!!.category == Category.Other && !r!!.isWithdrawal)) &&
+                ReceiptParsers.looksLikeReceipt(email)
             if (ask) {
                 aiCalls++
                 try {

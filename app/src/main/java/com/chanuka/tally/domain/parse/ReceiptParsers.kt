@@ -4,7 +4,14 @@ import com.chanuka.tally.domain.Category
 import com.chanuka.tally.domain.Currency
 
 /** One email, as much as the readers need. */
-data class EmailIn(val id: String, val from: String, val subject: String, val text: String, val receivedAtMillis: Long)
+data class EmailIn(
+    val id: String, val from: String, val subject: String, val text: String, val receivedAtMillis: Long,
+    /** PDF files attached to the email, which Tally can open when the receipt is only in the PDF. */
+    val pdfs: List<PdfRef> = emptyList(),
+)
+
+/** A PDF attached to an email: Gmail's id for it, its name and size. */
+data class PdfRef(val attachmentId: String, val name: String, val size: Int)
 
 /** What a reader found. [confident] is false when Tally should ask DeepSeek or the user. */
 data class ParsedReceipt(

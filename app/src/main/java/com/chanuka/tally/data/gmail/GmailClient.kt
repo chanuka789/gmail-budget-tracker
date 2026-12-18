@@ -19,6 +19,8 @@ interface MailSource {
     /** Ids of messages matching a Gmail search, newest first. */
     suspend fun search(query: String, max: Int): List<String>
     suspend fun fetch(id: String): EmailIn
+    /** The bytes of a file attached to an email. */
+    suspend fun attachment(messageId: String, attachmentId: String): ByteArray = throw IOException("No attachments here")
 }
 
 class AuthExpiredException : IOException("Gmail access needs a new sign-in")
@@ -84,7 +86,7 @@ class GmailClient(
         do {
             val url = "$BASE/messages".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
-                .addQueryParameter("maxResults", minOf(100, max - ids.size).toString())
+                .addQueryParameter("maxResults", minOf(500, max - ids.size).toString())
                 .apply { page?.let { addQueryParameter("pageToken", it) } }
                 .build()
             val json = get(url.toString())
@@ -105,6 +107,7 @@ class GmailClient(
             from = headers["from"].orEmpty(),
             subject = headers["subject"].orEmpty(),
             text = MimeText.extract(toPart(payload)),
+            pdfs = MimeText.pdfs(toPart(payload)),
             receivedAtMillis = json["internalDate"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
         )
     }
@@ -113,7 +116,16 @@ class GmailClient(
         mimeType = o["mimeType"]?.jsonPrimitive?.content.orEmpty(),
         data = o["body"]?.jsonObject?.get("data")?.jsonPrimitive?.content,
         parts = o["parts"]?.jsonArray?.map { toPart(it.jsonObject) }.orEmpty(),
+        filename = o["filename"]?.jsonPrimitive?.content.orEmpty(),
+        attachmentId = o["body"]?.jsonObject?.get("attachmentId")?.jsonPrimitive?.content,
+        size = o["body"]?.jsonObject?.get("size")?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
     )
+
+    override suspend fun attachment(messageId: String, attachmentId: String): ByteArray = withContext(Dispatchers.IO) {
+        val json = get("$BASE/messages/$messageId/attachments/$attachmentId")
+        val data = json["data"]?.jsonPrimitive?.content ?: throw IOException("Gmail sent an empty attachment")
+        java.util.Base64.getUrlDecoder().decode(data.trim().replace("=", ""))
+    }
 
     /** One Gmail call: paced, and repeated after a pause when Gmail asks Tally to slow down. */
     private suspend fun get(url: String): JsonObject =

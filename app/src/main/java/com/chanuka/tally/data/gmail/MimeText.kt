@@ -4,7 +4,22 @@ import java.util.Base64
 
 /** Turns Gmail message parts into plain text that the receipt readers can scan. */
 object MimeText {
-    data class Part(val mimeType: String, val data: String?, val parts: List<Part> = emptyList())
+    data class Part(
+        val mimeType: String, val data: String?, val parts: List<Part> = emptyList(),
+        val filename: String = "", val attachmentId: String? = null, val size: Int = 0,
+    )
+
+    /** PDF attachments anywhere in the email. */
+    fun pdfs(root: Part): List<com.chanuka.tally.domain.parse.PdfRef> {
+        val out = mutableListOf<com.chanuka.tally.domain.parse.PdfRef>()
+        fun walk(p: Part) {
+            val isPdf = p.mimeType.equals("application/pdf", true) || p.filename.endsWith(".pdf", true)
+            if (isPdf && p.attachmentId != null) out += com.chanuka.tally.domain.parse.PdfRef(p.attachmentId, p.filename, p.size)
+            p.parts.forEach(::walk)
+        }
+        walk(root)
+        return out
+    }
 
     /** Gmail sends bodies as base64url without padding. */
     fun decode(data: String): String = try {

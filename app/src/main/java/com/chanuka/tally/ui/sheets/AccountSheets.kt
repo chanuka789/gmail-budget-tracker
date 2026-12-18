@@ -53,7 +53,9 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
     var date by remember { mutableStateOf(existing?.openingDate ?: LocalDate.now()) }
     var last4 by remember { mutableStateOf(existing?.cardLast4 ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
-    val opening = balance.replace(",", "").trim().toDoubleOrNull()
+    // A balance can be zero or below zero (an overdraft).
+    val opening = com.chanuka.tally.domain.Amounts.read(balance, allowZero = true, allowNegative = true)
+    var tried by remember { mutableStateOf(false) }
 
     TallySheet(onDismiss) {
         SheetTitle(
@@ -61,13 +63,14 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
             "Type the balance on a day you know it. Tally adds salary and takes away spending from then on. It never connects to your bank.",
         )
         if (!isCash) {
-            TallyField(name, { name = it }, "Name", hint = "e.g. CBQ salary account")
+            TallyField(name, { name = it }, "Name", hint = "e.g. CBQ salary account", error = if (tried && name.isBlank()) "Give the account a name" else null)
             Spacer(Modifier.height(12.dp))
         }
         FieldLabel("Currency")
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(12.dp))
-        TallyField(balance, { balance = it }, if (isCash) "Cash you have" else "Balance", number = true)
+        TallyField(balance, { balance = it }, if (isCash) "Cash you have" else "Balance", number = true,
+            error = amountError(balance, opening) ?: if (tried && balance.isBlank()) "Type the balance, like 258.67" else null)
         Spacer(Modifier.height(12.dp))
         DateLine("Balance on", date) { date = it }
         if (!isCash) {
@@ -76,12 +79,15 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
                 hint = "Card spends from receipts then count here")
         }
         Spacer(Modifier.height(24.dp))
+        // Save always responds: if something is missing, the box says what.
         PrimaryButton("Save", {
+            tried = true
+            if (opening == null || (!isCash && name.isBlank())) return@PrimaryButton
             val a = Account(existing?.id ?: 0, if (isCash) "Cash wallet" else name.trim(), existing?.kind ?: AccountKind.Bank,
-                currency, opening ?: 0.0, date, last4.takeIf { it.length == 4 })
+                currency, opening, date, last4.takeIf { it.length == 4 })
             scope.launch { tally.repo?.saveAccount(a); snackbar.showSnackbar("Saved ${a.name}") }
             onDismiss()
-        }, Modifier.fillMaxWidth(), enabled = opening != null && (isCash || name.isNotBlank()))
+        }, Modifier.fillMaxWidth())
         if (existing != null && !isCash && existing.id > 0) {
             Spacer(Modifier.height(8.dp))
             SecondaryButton("Delete account", { confirmDelete = true }, Modifier.fillMaxWidth())
@@ -111,8 +117,16 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
     var end by remember { mutableStateOf(existing?.maturity ?: LocalDate.now().plusYears(1)) }
     var type by remember { mutableStateOf(existing?.interestType ?: InterestType.AtMaturity) }
     val p = parseAmount(principal)
-    val r = rate.trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+    val r = com.chanuka.tally.domain.Amounts.read(rate, allowZero = true)?.takeIf { it in 0.0..100.0 }
     val preview = if (p != null && r != null && end.isAfter(start)) Deposit(0, bank, currency, p, r, start, end, type) else null
+    var tried by remember { mutableStateOf(false) }
+    val missing = when {
+        bank.isBlank() -> "Add the bank's name."
+        p == null -> "Add the amount deposited."
+        r == null -> "Add the interest rate, between 0 and 100."
+        !end.isAfter(start) -> "The maturity date has to be after the start date."
+        else -> null
+    }
 
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add a fixed deposit" else "Edit deposit", "You get a reminder a week before it matures.")
@@ -121,9 +135,9 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
         FieldLabel("Currency")
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(12.dp))
-        TallyField(principal, { principal = it }, "Amount deposited", number = true)
+        TallyField(principal, { principal = it }, "Amount deposited", number = true, error = amountError(principal, p))
         Spacer(Modifier.height(12.dp))
-        TallyField(rate, { rate = it }, "Interest rate, % a year", number = true)
+        TallyField(rate, { rate = it }, "Interest rate, % a year", number = true, error = if (rate.isNotBlank() && r == null) "Type a rate between 0 and 100" else null)
         Spacer(Modifier.height(12.dp))
         DateLine("Start date", start) { start = it }
         Spacer(Modifier.height(12.dp))
@@ -143,10 +157,13 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Save", {
+            tried = true
+            if (missing != null) return@PrimaryButton
             val d = Deposit(existing?.id ?: 0, bank.trim(), currency, p ?: 0.0, r ?: 0.0, start, end, type)
             scope.launch { tally.repo?.saveDeposit(d) }
             onDismiss()
-        }, Modifier.fillMaxWidth(), enabled = preview != null && bank.isNotBlank())
+        }, Modifier.fillMaxWidth())
+        MissingNote(if (tried) missing else null)
         if (existing != null && existing.id > 0) {
             Spacer(Modifier.height(8.dp))
             SecondaryButton("Delete deposit", { scope.launch { tally.repo?.deleteDeposit(existing) }; onDismiss() }, Modifier.fillMaxWidth())
@@ -169,12 +186,19 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
     var start by remember { mutableStateOf(existing?.start ?: LocalDate.now()) }
     val v = parseAmount(amount)
     val day = payDay.toIntOrNull()?.takeIf { it in 1..31 }
+    var tried by remember { mutableStateOf(false) }
+    val missing = when {
+        v == null -> "Add the amount you get."
+        day == null -> "Add the pay day, from 1 to 31."
+        account == null -> "Add a bank account first, then choose where it goes."
+        else -> null
+    }
 
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add salary or income" else "Edit income", "It's added to the account on its pay day.")
         TallyField(name, { name = it }, "Name")
         Spacer(Modifier.height(12.dp))
-        TallyField(amount, { amount = it }, "Amount after deductions", number = true)
+        TallyField(amount, { amount = it }, "Amount after deductions", number = true, error = amountError(amount, v))
         Spacer(Modifier.height(12.dp))
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(12.dp))
@@ -195,10 +219,13 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
         SwitchLine("Repeats every month", null, repeats) { repeats = it }
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Save", {
+            tried = true
+            if (missing != null) return@PrimaryButton
             val i = Income(existing?.id ?: 0, name.trim().ifBlank { "Salary" }, v ?: 0.0, currency, day ?: 1, account, start, repeats)
             scope.launch { tally.repo?.saveIncome(i) }
             onDismiss()
-        }, Modifier.fillMaxWidth(), enabled = v != null && day != null && account != null)
+        }, Modifier.fillMaxWidth())
+        MissingNote(if (tried) missing else null)
         if (existing != null && existing.id > 0) {
             Spacer(Modifier.height(8.dp))
             SecondaryButton("Delete", { scope.launch { tally.repo?.deleteIncome(existing) }; onDismiss() }, Modifier.fillMaxWidth())
@@ -219,12 +246,18 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
     var category by remember { mutableStateOf(existing?.category ?: Category.Subscriptions) }
     var website by remember { mutableStateOf(existing?.domain ?: "") }
     val v = parseAmount(amount)
+    var tried by remember { mutableStateOf(false) }
+    val missing = when {
+        name.isBlank() -> "Add the subscription's name."
+        v == null -> "Add the price."
+        else -> null
+    }
 
     TallySheet(onDismiss) {
         SheetTitle(if (existing == null) "Add a subscription" else name, "You get a reminder 3 days before it renews.")
         TallyField(name, { name = it }, "Name", hint = "e.g. Netflix")
         Spacer(Modifier.height(12.dp))
-        TallyField(amount, { amount = it }, "Price", number = true)
+        TallyField(amount, { amount = it }, "Price", number = true, error = amountError(amount, v))
         Spacer(Modifier.height(12.dp))
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(12.dp))
@@ -241,6 +274,8 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
         TallyField(website, { website = it.trim().lowercase() }, "Website for the logo (optional)", hint = MerchantDomains.domainFor(name) ?: "e.g. netflix.com")
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Save", {
+            tried = true
+            if (missing != null) return@PrimaryButton
             val s = Subscription(
                 name = name.trim(), category = category,
                 monthlyAmount = SubscriptionFinder.monthlyCost(Currency.toQar(v ?: 0.0, currency, tally.rates), cycle),
@@ -250,7 +285,8 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
             )
             scope.launch { tally.repo?.saveSubscription(s) }
             onDismiss()
-        }, Modifier.fillMaxWidth(), enabled = v != null && name.isNotBlank())
+        }, Modifier.fillMaxWidth())
+        MissingNote(if (tried) missing else null)
         if (existing != null && existing.id > 0) {
             Spacer(Modifier.height(8.dp))
             SecondaryButton(if (existing.active) "Mark as cancelled" else "Mark as active", {
@@ -285,7 +321,7 @@ fun RatesSheet(onDismiss: () -> Unit) {
         Spacer(Modifier.height(20.dp))
         PrimaryButton("Save", {
             scope.launch {
-                boxes.forEach { (code, box) -> box.value.replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }?.let { tally.repo?.setManualRate(code, it) } }
+                boxes.forEach { (code, box) -> com.chanuka.tally.domain.Amounts.read(box.value)?.let { tally.repo?.setManualRate(code, it) } }
                 snackbar.showSnackbar("Rates saved")
             }
             onDismiss()

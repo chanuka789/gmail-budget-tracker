@@ -53,7 +53,8 @@ sealed interface GmailState {
     data object Checking : GmailState
     data class Connected(val lastSyncMillis: Long?, val lastAdded: Int, val aiProblem: String? = null) : GmailState
     data class NeedsSignIn(val approval: android.app.PendingIntent?) : GmailState
-    data class Error(val message: String) : GmailState
+    /** [fixUrl]: Google's page that fixes it; [signInAgain]: asking for Gmail access again fixes it. */
+    data class Error(val message: String, val fixUrl: String? = null, val signInAgain: Boolean = false) : GmailState
 }
 
 /** Whether a DeepSeek key is set, and whether it worked last time. */
@@ -107,7 +108,7 @@ class TallyRepository private constructor(private val context: Context) {
         val access = token ?: when (val r = GoogleAuth.authorize(context)) {
             is GoogleAuth.Result.Token -> r.accessToken
             is GoogleAuth.Result.NeedsApproval -> { _gmail.value = GmailState.NeedsSignIn(r.intent); return }
-            is GoogleAuth.Result.Failed -> { _gmail.value = GmailState.Error(r.message); return }
+            is GoogleAuth.Result.Failed -> { _gmail.value = GmailState.Error(r.message, signInAgain = true); return }
         }
         try {
             refreshRatesIfOld()
@@ -124,6 +125,10 @@ class TallyRepository private constructor(private val context: Context) {
             listeners.forEach { it(result.added) }
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
+        } catch (e: com.chanuka.tally.data.gmail.GmailRefusedException) {
+            if (e.kind == com.chanuka.tally.data.gmail.GmailRefusedException.Kind.NoPermission) GoogleAuth.forget(context, access)
+            _gmail.value = GmailState.Error(e.message ?: "Gmail refused the request", e.fixUrl,
+                signInAgain = e.kind == com.chanuka.tally.data.gmail.GmailRefusedException.Kind.NoPermission)
         } catch (e: Exception) {
             _gmail.value = GmailState.Error(com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
         }

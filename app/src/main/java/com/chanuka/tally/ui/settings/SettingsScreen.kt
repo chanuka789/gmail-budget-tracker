@@ -94,7 +94,16 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item { ScreenTitle("Settings", modifier = Modifier.enterOnce(0)) }
         item {
             Group("Connections", 1) {
-                Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
+                Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = {
+                    val g = tally.gmail
+                    when {
+                        g is GmailState.Error && g.fixUrl != null ->
+                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(g.fixUrl))) }
+                        g is GmailState.Error && g.signInAgain -> tally.connectGmail()
+                        g is GmailState.NotConnected || g is GmailState.NeedsSignIn -> tally.connectGmail()
+                        else -> tally.checkNow()
+                    }
+                })
                 Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
                 Row(Icons.Outlined.ManageSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
@@ -197,7 +206,7 @@ private fun gmailText(g: GmailState): String = when (g) {
     is GmailState.NotConnected -> "Not connected · tap to connect"
     is GmailState.Checking -> "Checking now…"
     is GmailState.NeedsSignIn -> "Sign in again · tap to fix"
-    is GmailState.Error -> "Couldn't check · tap to retry"
+    is GmailState.Error -> if (g.fixUrl != null) "Gmail API is off in Google Cloud" else if (g.signInAgain) "Needs your OK again · tap to sign in" else "Couldn't check · tap to retry"
     is GmailState.Connected -> g.lastSyncMillis?.let {
         "Connected · checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
             .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) + " · tap to check"

@@ -48,9 +48,17 @@ object GoogleAuth {
         val pending = r.pendingIntent
         return when {
             r.hasResolution() && pending != null -> Result.NeedsApproval(pending)
+            // Google lets you untick boxes on its screen. Without the Gmail box, nothing can be read.
+            r.accessToken != null && r.grantedScopes.isNotEmpty() && GMAIL_READONLY !in r.grantedScopes ->
+                Result.Failed("Gmail access wasn't allowed. Tap Connect Gmail and tick \"View your email messages and settings\" on Google's screen.")
             r.accessToken != null -> Result.Token(r.accessToken!!)
             else -> Result.Failed("Google gave no access")
         }
+    }
+
+    /** Drops a token Google won't accept, so the next sign-in asks again. */
+    suspend fun forget(context: Context, token: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(context, token) }
     }
 
 }

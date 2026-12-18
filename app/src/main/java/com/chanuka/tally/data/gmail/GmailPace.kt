@@ -7,10 +7,10 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Keeps Tally well inside Gmail's per-user speed limit (15,000 "units" a minute; reading one
  * email costs 5). Every Gmail call in the app waits its turn here: at most one call every
- * [gapMillis], so about 8 a second, or about 2,400 units a minute.
+ * [gapMillis]: 4 a second at first (about 1,200 units a minute), slower after Gmail asks.
  */
 class GmailPace(
-    private val baseGapMillis: Long = 125,
+    private val baseGapMillis: Long = 250,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
@@ -21,22 +21,40 @@ class GmailPace(
     @Volatile var gapMillis: Long = baseGapMillis
         private set
 
-    /** Gmail asked Tally to slow down: go at half the speed from now on, down to one call a second. */
-    fun slowDown() { gapMillis = (gapMillis * 2).coerceAtMost(1_000) }
+    /** Calls made and slow-down answers in the current check, for Settings > Gmail. */
+    @Volatile var calls = 0
+        private set
+    @Volatile var slowDowns = 0
+        private set
 
-    /** Back to the normal speed, at the start of a new check. */
-    fun reset() { gapMillis = baseGapMillis }
+    /** Gmail asked Tally to slow down: go at half the speed from now on, down to one call every 2 seconds. */
+    fun slowDown() { slowDowns++; gapMillis = (gapMillis * 2).coerceAtMost(MAX_GAP) }
+
+    /**
+     * Start of a new check at the speed that worked last time ([learned]), never faster than normal.
+     * So a phone whose Gmail limit is low stays slow instead of tripping it again on every check.
+     */
+    fun start(learned: Long = baseGapMillis) { gapMillis = learned.coerceIn(baseGapMillis, MAX_GAP); calls = 0; slowDowns = 0 }
+
+    /** The speed to start with next time: a quarter faster after a clean check, the same after a slow-down. */
+    fun nextStart(): Long = if (slowDowns == 0) (gapMillis * 3 / 4).coerceAtLeast(baseGapMillis) else gapMillis
+
+    /** Back to the normal speed. */
+    fun reset() = start(baseGapMillis)
 
     suspend fun <T> call(block: suspend () -> T): T {
         lock.withLock {
             val wait = last + gapMillis - now()
             if (wait > 0) sleep(wait)
             last = now()
+            calls++
         }
         return block()
     }
 
     companion object {
+        const val MAX_GAP = 2_000L
+
         /** One pace for the whole app, so two jobs can't add up past the limit. */
         val shared = GmailPace()
     }

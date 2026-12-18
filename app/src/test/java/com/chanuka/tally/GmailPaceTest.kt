@@ -52,10 +52,24 @@ class GmailPaceTest {
 
     /** After Gmail asks to slow down, the rest of the check goes slower, so it doesn't trip the limit again and again. */
     @Test fun slowDownStaysSlowerUntilTheNextCheck() {
-        val pace = GmailPace(baseGapMillis = 125)
-        pace.slowDown(); assertEquals(250L, pace.gapMillis)
-        repeat(5) { pace.slowDown() }; assertEquals(1000L, pace.gapMillis)
-        pace.reset(); assertEquals(125L, pace.gapMillis)
+        val pace = GmailPace(baseGapMillis = 250)
+        pace.slowDown(); assertEquals(500L, pace.gapMillis)
+        repeat(5) { pace.slowDown() }; assertEquals(2000L, pace.gapMillis)
+        // The next check starts at the speed that worked, not at full speed again.
+        assertEquals(2000L, pace.nextStart())
+        pace.start(pace.nextStart()); assertEquals(2000L, pace.gapMillis)
+        // A clean check speeds up a quarter for next time, never past normal.
+        assertEquals(1500L, pace.nextStart())
+        pace.start(100); assertEquals(250L, pace.gapMillis)
+    }
+
+    /** Normal speed is 4 requests a second: about 1,200 of Gmail's 15,000 units a minute. */
+    @Test fun normalSpeedIsWellUnderGmailsLimit() = runBlocking {
+        var clock = 0L
+        val pace = GmailPace(now = { clock }, sleep = { clock += it })
+        repeat(241) { pace.call { } }
+        assertTrue("took $clock ms for 240 gaps", clock >= 60_000)
+        assertEquals(241, pace.calls)
     }
 
     /** The "waiting" message is cleared as soon as reading carries on. */

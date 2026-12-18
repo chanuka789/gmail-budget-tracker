@@ -159,7 +159,9 @@ class TallyRepository private constructor(private val context: Context) {
 
     private suspend fun syncLocked(token: String?) {
         _gmail.value = GmailState.Checking()
-        com.chanuka.tally.data.gmail.GmailPace.shared.reset()
+        val pace = com.chanuka.tally.data.gmail.GmailPace.shared
+        pace.start(prefsSp.getLong(KEY_PACE, 0L))
+        val started = System.currentTimeMillis()
         val access = token ?: when (val r = GoogleAuth.authorize(context)) {
             is GoogleAuth.Result.Token -> r.accessToken
             is GoogleAuth.Result.NeedsApproval -> { _gmail.value = GmailState.NeedsSignIn(r.intent); return }
@@ -182,6 +184,7 @@ class TallyRepository private constructor(private val context: Context) {
                 })
             val now = System.currentTimeMillis()
             prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
+            rememberPace(pace, started, result.checked)
             if (result.aiProblem != null) _ai.value = AiState.Problem(result.aiProblem)
             else if (result.askedAi > 0) _ai.value = AiState.Ready
             afterNewPurchases()
@@ -193,7 +196,8 @@ class TallyRepository private constructor(private val context: Context) {
         } catch (_: AuthExpiredException) {
             _gmail.value = GmailState.NeedsSignIn(null)
         } catch (_: com.chanuka.tally.data.gmail.GmailSlowDownException) {
-            // Everything read so far is saved. Try again quietly in five minutes.
+            // Everything read so far is saved. Try again quietly in five minutes, more slowly.
+            rememberPace(pace, started, done)
             _gmail.value = GmailState.Paused
             scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (_gmail.value == GmailState.Paused) sync() }
         } catch (e: com.chanuka.tally.data.gmail.GmailRefusedException) {
@@ -204,6 +208,19 @@ class TallyRepository private constructor(private val context: Context) {
             _gmail.value = GmailState.Error(com.chanuka.tally.data.net.Net.friendly(e, "Gmail"))
         }
     }
+
+    /** Keeps the speed that worked for the next check, and a short note of how this one went. */
+    private fun rememberPace(pace: com.chanuka.tally.data.gmail.GmailPace, started: Long, emails: Int) {
+        val minutes = ((System.currentTimeMillis() - started) / 60_000.0).coerceAtLeast(1.0 / 60)
+        val perMin = (pace.calls / minutes).toInt()
+        prefsSp.edit().putLong(KEY_PACE, pace.nextStart())
+            .putString(KEY_PACE_NOTE, "Last check: $emails emails, ${pace.calls} Gmail requests (about $perMin a minute)" +
+                if (pace.slowDowns > 0) ", Gmail asked to slow down ${pace.slowDowns} ${if (pace.slowDowns == 1) "time" else "times"}." else ".")
+            .apply()
+    }
+
+    /** How the last Gmail check went, for the Gmail sheet. */
+    fun gmailNote(): String? = prefsSp.getString(KEY_PACE_NOTE, null)
 
     /** The manual scan of older emails: how far it got, and what it found. */
     data class ScanState(val running: Boolean, val done: Int, val total: Int, val added: Int = 0, val message: String? = null)
@@ -590,6 +607,8 @@ class TallyRepository private constructor(private val context: Context) {
     companion object {
         private const val KEY_CONNECTED = "gmail_connected"
         private const val KEY_LAST_SYNC = "gmail_last_sync"
+        private const val KEY_PACE = "gmail_pace_ms"
+        private const val KEY_PACE_NOTE = "gmail_pace_note"
         private const val KEY_IGNORED = "ignored_subscriptions"
         private const val KEY_PAIRS = "kept_apart_pairs"
         private const val KEY_SENT = "sent_alerts"

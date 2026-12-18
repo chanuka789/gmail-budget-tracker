@@ -490,6 +490,9 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
                 leading = { com.chanuka.tally.ui.components.IconTile(if (g is GmailState.Connected) Lucide.Mail else Lucide.MailX) },
             )
         }
+        tally.repo?.gmailNote()?.let { note ->
+            Text(note, style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp))
+        }
         Spacer(Modifier.height(18.dp))
         when (g) {
             is GmailState.Connected -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

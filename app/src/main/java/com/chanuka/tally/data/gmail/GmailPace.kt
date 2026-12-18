@@ -10,12 +10,22 @@ import kotlinx.coroutines.sync.withLock
  * [gapMillis], so about 8 a second, or about 2,400 units a minute.
  */
 class GmailPace(
-    private val gapMillis: Long = 125,
+    private val baseGapMillis: Long = 125,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val lock = Mutex()
     private var last = 0L
+
+    /** Current gap between calls. It grows when Gmail asks Tally to slow down, so the next calls don't trip it again. */
+    @Volatile var gapMillis: Long = baseGapMillis
+        private set
+
+    /** Gmail asked Tally to slow down: go at half the speed from now on, down to one call a second. */
+    fun slowDown() { gapMillis = (gapMillis * 2).coerceAtMost(1_000) }
+
+    /** Back to the normal speed, at the start of a new check. */
+    fun reset() { gapMillis = baseGapMillis }
 
     suspend fun <T> call(block: suspend () -> T): T {
         lock.withLock {
@@ -41,6 +51,7 @@ class GmailSlowDownException(val retryAfterSeconds: Long?) : java.io.IOException
  */
 suspend fun <T> withGmailRetry(
     onWait: (seconds: Long) -> Unit = {},
+    onResume: () -> Unit = {},
     sleep: suspend (Long) -> Unit = { delay(it) },
     block: suspend () -> T,
 ): T {
@@ -57,12 +68,14 @@ suspend fun <T> withGmailRetry(
             val secs = (e.retryAfterSeconds ?: pauses[attempt]).coerceIn(1, 120)
             onWait(secs)
             sleep(secs * 1000)
+            onResume()
             attempt++
         } catch (e: java.io.IOException) {
             if (!isNetworkHiccup(e) || netAttempt >= netPauses.size) throw e
             val secs = netPauses[netAttempt++]
             onWait(secs)
             sleep(secs * 1000)
+            onResume()
         }
     }
 }

@@ -205,7 +205,7 @@ fun DeepSeekTestSheet(onDismiss: () -> Unit) {
             PrimaryButton(if (running) "Checking…" else if (results.isEmpty()) "Run the test" else "Run it again", {
                 results.clear(); running = true
                 scope.launch {
-                    tally.repo?.testDeepSeek { r -> results += r }
+                    tally.repo?.testDeepSeek(onResult = { r -> results += r })
                     running = false
                 }
             }, Modifier.fillMaxWidth(), enabled = !running)

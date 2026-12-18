@@ -207,8 +207,8 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
 
 private fun gmailText(g: GmailState): String = when (g) {
     is GmailState.NotConnected -> "Not connected · tap to connect"
-    is GmailState.Checking -> "Checking now…"
-    is GmailState.Slowing -> "Going slower for Gmail's limit · still checking"
+    is GmailState.Checking -> if (g.total > 0) "Checking · ${g.done} of ${g.total} emails" else "Checking now…"
+    is GmailState.Slowing -> "Going slower for Gmail's limit · ${g.done} of ${g.total} emails"
     is GmailState.Paused -> "Paused for Gmail's limit · tries again in 5 minutes"
     is GmailState.NeedsSignIn -> "Sign in again · tap to fix"
     is GmailState.Error -> if (g.fixUrl != null) "Gmail API is off in Google Cloud" else if (g.signInAgain) "Needs your OK again · tap to sign in" else "Couldn't check · tap to retry"

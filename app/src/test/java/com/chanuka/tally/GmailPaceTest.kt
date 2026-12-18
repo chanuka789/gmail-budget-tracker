@@ -23,7 +23,7 @@ class GmailPaceTest {
     @Test fun paceKeepsCallsApart() = runBlocking {
         var clock = 0L
         val waits = mutableListOf<Long>()
-        val pace = GmailPace(gapMillis = 125, now = { clock }, sleep = { waits += it; clock += it })
+        val pace = GmailPace(baseGapMillis = 125, now = { clock }, sleep = { waits += it; clock += it })
         repeat(1000) { pace.call { } }
         // 1,000 reads take at least 1000 x 125 ms: about 8 a second, far under Gmail's 50 a second.
         assertTrue("took $clock ms", clock >= 999 * 125)
@@ -48,6 +48,35 @@ class GmailPaceTest {
             if (first) { first = false; throw GmailSlowDownException(30) }
         }
         assertEquals(listOf(30L), paused)
+    }
+
+    /** After Gmail asks to slow down, the rest of the check goes slower, so it doesn't trip the limit again and again. */
+    @Test fun slowDownStaysSlowerUntilTheNextCheck() {
+        val pace = GmailPace(baseGapMillis = 125)
+        pace.slowDown(); assertEquals(250L, pace.gapMillis)
+        repeat(5) { pace.slowDown() }; assertEquals(1000L, pace.gapMillis)
+        pace.reset(); assertEquals(125L, pace.gapMillis)
+    }
+
+    /** The "waiting" message is cleared as soon as reading carries on. */
+    @Test fun waitingMessageClearsWhenReadingCarriesOn() = runBlocking {
+        val events = mutableListOf<String>()
+        var tries = 0
+        withGmailRetry(onWait = { events += "wait $it" }, onResume = { events += "resume" }, sleep = { }) {
+            tries++; if (tries < 2) throw GmailSlowDownException(null)
+        }
+        assertEquals(listOf("wait 5", "resume"), events)
+    }
+
+    /** Closing the app stops a check quietly; it is never turned into an error message. */
+    @Test fun stoppingACheckIsNotAnError() = runBlocking {
+        val mail = object : MailSource {
+            override suspend fun search(query: String, max: Int) = listOf("a")
+            override suspend fun fetch(id: String) = EmailIn("a", "Shop <x@shop.qa>", "Your receipt", "Total QAR 10.00", 0)
+        }
+        val ai = com.chanuka.tally.data.ai.Assistant { _, _ -> throw kotlinx.coroutines.CancellationException("closed") }
+        val r = runCatching { GmailSync(mail, PurchaseStore { it.size }, assistant = ai).run(null) }
+        assertTrue("stopped, not reported: $r", r.exceptionOrNull() is kotlinx.coroutines.CancellationException)
     }
 
     /** A slow connection (often a VPN) gets three more tries, quietly, before Tally shows a problem. */

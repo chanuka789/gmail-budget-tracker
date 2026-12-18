@@ -285,7 +285,7 @@ class TallyRepository private constructor(private val context: Context) {
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0)
                 })
                 var already = 0
-                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300, pdfPages = pdfPages)
+                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 1500, pdfPages = pdfPages)
                     .runRange(from, to, isKnown = { db.purchases().isKnown(it).also { k -> if (k) already++ } }, progress = { done, total -> _scan.value = ScanState(true, done, total, alreadyRead = already) })
                 prefsSp.edit().remove(KEY_SCAN_FROM).remove(KEY_SCAN_TO).apply()
                 afterNewPurchases()

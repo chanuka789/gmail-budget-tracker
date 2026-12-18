@@ -485,7 +485,8 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
         is GmailState.Paused -> "Paused for a few minutes" to "Gmail asked Tally to wait. Everything found so far is saved, and Tally tries again by itself in 5 minutes."
         is GmailState.NeedsSignIn -> "Sign-in needed" to "Google asked you to sign in again before Tally can read new receipts."
         is GmailState.Error -> "Couldn't check Gmail" to g.message
-        is GmailState.Connected -> "Connected" to (g.lastSyncMillis?.let { "Last checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) + "." } ?: "Connected.")
+        is GmailState.Connected -> "Connected" to ((g.lastSyncMillis?.let { "Last checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) + ". " } ?: "") +
+            "Tally looks for new receipts about every 15 minutes. For older emails, use Scan older emails.")
     }
     com.chanuka.tally.ui.components.TallySheet(onDismiss, title = "Gmail") {
         Spacer(Modifier.height(8.dp))

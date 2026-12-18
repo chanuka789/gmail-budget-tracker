@@ -118,7 +118,29 @@ class TallyRepository private constructor(private val context: Context) {
      * Starts a Gmail check that belongs to the app, not to a screen: leaving the screen, locking the
      * phone or opening another app doesn't stop it.
      */
-    fun syncSoon(token: String? = null) { scope.launch { sync(token) } }
+    fun syncSoon(token: String? = null) { syncJob = scope.launch { sync(token) } }
+
+    private var syncJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Settings > Disconnect Google: stops any Gmail check, tells Google to remove Tally's access,
+     * and forgets the sign-in on this phone. Saved spending, accounts and settings stay.
+     * Connect Gmail afterwards shows Google's account picker again.
+     */
+    suspend fun disconnectGoogle() = withContext(Dispatchers.IO) {
+        syncJob?.cancel()
+        val token = (runCatching { GoogleAuth.authorize(context) }.getOrNull() as? GoogleAuth.Result.Token)?.accessToken
+        if (token != null) {
+            runCatching {
+                val req = okhttp3.Request.Builder().url("https://oauth2.googleapis.com/revoke")
+                    .post(okhttp3.FormBody.Builder().add("token", token).build()).build()
+                com.chanuka.tally.data.net.Net.client(30).newCall(req).execute().close()
+            }
+            GoogleAuth.forget(context, token)
+        }
+        prefsSp.edit().putBoolean(KEY_CONNECTED, false).remove(KEY_LAST_SYNC).apply()
+        _gmail.value = GmailState.NotConnected
+    }
 
     /** Called after the user approves on Google's screen, or on start when already connected. */
     suspend fun sync(token: String? = null) {

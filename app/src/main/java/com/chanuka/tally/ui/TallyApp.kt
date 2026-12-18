@@ -137,6 +137,8 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val company by repo.company.collectAsState()
     val bills by repo.bills.collectAsState(initial = emptyList())
     val accounts by repo.accounts.collectAsState(initial = emptyList())
+    val setAside by repo.setAside.collectAsState(initial = emptyList())
+    val blocks by repo.blocks.collectAsState(initial = emptyList())
     val deposits by repo.deposits.collectAsState(initial = emptyList())
     val incomes by repo.incomes.collectAsState(initial = emptyList())
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
@@ -144,16 +146,13 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val ignoredPairs by repo.ignoredPairs.collectAsState()
     val goal by repo.goal.collectAsState()
     val categories by repo.customCategories.collectAsState()
-    // Pairing notifications with emails looks at every purchase, so it runs off the main thread
+    // Looking for payments saved twice reads every purchase, so it runs off the main thread
     // and the screens keep their last result until the new one is ready.
-    val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<Pair<com.chanuka.tally.domain.Purchase, com.chanuka.tally.domain.Purchase>>(), stored, ignoredPairs) {
+    LaunchedEffect(Unit) { repo.cleanUpOnce() }
+    val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<com.chanuka.tally.domain.Duplicates.Pair>(), stored, ignoredPairs) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val spent = stored.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
-            val pending = com.chanuka.tally.domain.Matcher.pairs(spent, ignoredPairs)
-                .filter { it.third == com.chanuka.tally.domain.Match.Maybe }
-                .map { it.first to it.second }
-            val hidden = pending.mapTo(HashSet()) { it.first.id }
-            spent.filter { it.id !in hidden } to pending
+            spent to com.chanuka.tally.domain.Duplicates.find(stored, ignoredPairs).filter { it.level == com.chanuka.tally.domain.Duplicates.Level.Maybe }
         }
     }
     // Ask once for permission to send notifications (Android 13 and newer), after Gmail is connected.
@@ -189,7 +188,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories) {
+    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks) {
         val companySide = book == com.chanuka.tally.domain.Book.Company
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
@@ -199,7 +198,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             book = book,
             company = company,
             bills = bills.filter { it.company == companySide },
-            duplicates = matched.second.filter { it.first.company == companySide },
+            duplicates = matched.second.filter { it.keep.company == companySide || it.drop.company == companySide },
             gmail = gmail,
             ai = ai,
             prefs = prefs,
@@ -208,6 +207,9 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             deposits = if (companySide) emptyList() else deposits,
             incomes = incomes.filter { it.company == companySide },
             incomesAll = incomes,
+            accountsAll = accounts,
+            setAside = setAside,
+            blocks = blocks,
             subscriptions = subscriptions.filter { it.company == companySide },
             goal = if (companySide) null else goal,
             categories = categories,
@@ -278,7 +280,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                     )
                 } }
                 composable(Tab.Transactions.route) { ScreenEntrance {
-                    TransactionsScreen(period = period, onPeriod = { period = it })
+                    TransactionsScreen(period = period, onDuplicates = { nav.navigate("duplicates") }, onPeriod = { period = it })
                 } }
                 composable(Tab.Chat.route) { ScreenEntrance {
                     com.chanuka.tally.ui.chat.ChatScreen(onOpenSettings = {
@@ -288,6 +290,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
                 composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
+                composable("duplicates") { ScreenEntrance { com.chanuka.tally.ui.transactions.DuplicatesScreen(onBack = { nav.popBackStack() }) } }
                 composable("year") { ScreenEntrance { com.chanuka.tally.ui.home.YearScreen(year = period.month.year, onBack = { nav.popBackStack() }) } }
                 composable("places") { ScreenEntrance { com.chanuka.tally.ui.home.PlacesScreen(onBack = { nav.popBackStack() }) } }
                 composable("design") { DesignPreviewScreen(onBack = { nav.popBackStack() }) }

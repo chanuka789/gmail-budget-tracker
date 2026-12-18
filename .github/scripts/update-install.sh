@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the last published Tally (1.3.0) and opens it, so its database exists, then the new signed build over it.
+# Installs the last published Tally (1.4.0) and opens it, so its database exists, then the new signed build over it.
 # Opening the new one runs the database upgrade on real tables; it must not crash.
 # Passes only if Android accepts it as an update (same key, higher version).
 set -euo pipefail

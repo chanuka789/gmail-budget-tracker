@@ -40,21 +40,29 @@ data class TallyState(
     val categories: List<Category> = emptyList(),
     val rates: Map<String, Double> = emptyMap(),
     /** A notification and an email that may be one payment, waiting for "Same payment?". */
-    val duplicates: List<Pair<Purchase, Purchase>> = emptyList(),
+    /** Payments that may be one purchase saved twice, for you to merge or keep both. */
+    val duplicates: List<com.chanuka.tally.domain.Duplicates.Pair> = emptyList(),
     val connectGmail: () -> Unit = {},
     val checkNow: () -> Unit = {},
     /** Null in previews and screenshot tests, where buttons do nothing. */
     val repo: TallyRepository? = null,
     val incomesAll: List<Income>? = null,
+    /** Accounts of both sides: a payment can be on any of them. */
+    val accountsAll: List<Account>? = null,
+    /** Payments joined into another one, deleted, or removed by a "Never count" rule, that can come back. */
+    val setAside: List<com.chanuka.tally.data.SetAside> = emptyList(),
+    /** "Never count emails like this" rules. */
+    val blocks: List<com.chanuka.tally.data.db.EmailBlockEntity> = emptyList(),
 ) {
     val today: LocalDate get() = LocalDate.now()
     val unsure: List<Purchase> by lazy { if (isSample) emptyList() else purchases.filter { it.needsCheck } }
 
     private val balances = HashMap<Account, Double>()
     /** Worked out once per account for this state, not on every redraw. */
-    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, allPurchases, allIncomes, rates, today) } }
+    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, allPurchases, allIncomes, rates, today, allAccounts) } }
     /** Incomes of both sides, for balances. */
     val allIncomes: List<Income> get() = incomesAll ?: incomes
+    val allAccounts: List<Account> get() = accountsAll ?: accounts
     val isCompany: Boolean get() = book == com.chanuka.tally.domain.Book.Company
     /** Money received or sent that Tally needs you to say what it is. */
     val movesToCheck: List<Purchase> by lazy { moves.filter { it.needsCheck } }

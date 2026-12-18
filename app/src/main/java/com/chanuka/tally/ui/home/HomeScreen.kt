@@ -176,14 +176,12 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     )
                 }
             }
-            tally.duplicates.firstOrNull()?.let { (note, email) ->
+            if (tally.duplicates.isNotEmpty()) {
                 item {
-                    com.chanuka.tally.ui.components.SamePaymentPrompt(
-                        first = "Notification · ${note.date.format(dayFormat)} ${note.time}" to "${note.merchant} · ${formatQar(note.amount)}",
-                        second = "Email · ${email.date.format(dayFormat)} ${email.time}" to "${email.merchant} · ${formatQar(email.amount)}",
-                        amount = formatQar(email.amount),
-                        onYes = { scope.launch { tally.repo?.merge(email, note) } },
-                        onNo = { tally.repo?.keepBoth(note, email) },
+                    TallyBanner(
+                        "${tally.duplicates.size} possible ${if (tally.duplicates.size == 1) "duplicate" else "duplicates"}",
+                        "These may be one purchase saved twice. Have a look, then merge or keep both.",
+                        BannerKind.Warning, action = "Check", onAction = { onOpen("duplicates") },
                     )
                 }
             }

@@ -48,27 +48,43 @@ object Moves {
             .filter { it.second != Fit.No }
             .minByOrNull { if (it.second == Fit.Sure) 0 else 1 }
 
-    /**
-     * A transfer you sent and the money that arrived from it: the arriving amount is the sent amount at about
-     * today's exchange rate (within 6%, since banks give a little less), and it arrived 0 to 5 days later.
-     * The rate you actually got is worked out from the two amounts.
-     */
+    /** A transfer you sent and the money that arrived from it. The rate you actually got is worked out from the two amounts. */
     data class TransferPair(val out: Purchase, val inn: Purchase, val rate: Double)
 
-    fun pairTransfers(outs: List<Purchase>, ins: List<Purchase>, rates: Map<String, Double>): List<TransferPair> {
+    /** Wording that says money moved between your own accounts. */
+    private val ownWords = Regex("(?i)own account|between (?:your|my) accounts|to your (?:own )?account|from your (?:own )?account|internal transfer|self[- ]transfer|account transfer|transfer to savings|fund(?:s)? transfer")
+
+    /**
+     * Joins a transfer between your own accounts: the email that money left one account, and the one that it arrived
+     * in another, so neither is spending or income and the money moves from one balance to the other.
+     * - In another currency (CBQ to a Sri Lankan account): the amount after a rate a little worse than the market, within 5 days.
+     * - In the same currency: the same amount, or up to 2% less when the bank took a fee, within 3 days, between two
+     *   different accounts, from two banks or with "own account" wording, so money from someone else is never mistaken for it.
+     */
+    fun pairTransfers(outs: List<Purchase>, ins: List<Purchase>, rates: Map<String, Double>, accounts: List<Account> = emptyList()): List<TransferPair> {
         val used = HashSet<Long>()
         val pairs = mutableListOf<TransferPair>()
+        fun acc(p: Purchase) = Money.accountOf(p, accounts)?.id ?: p.accountId?.takeIf { it != NO_ACCOUNT }
         for (o in outs.filter { it.kind == MoveKind.Out && it.transferId == null }.sortedBy { it.date }) {
+            val oAcc = acc(o)
             val best = ins.asSequence()
-                .filter { it.kind == MoveKind.In && it.transferId == null && it.incomeId == null && it.id !in used && it.currency != o.currency }
-                .filter { val d = ChronoUnit.DAYS.between(o.date, it.date); d in 0..5 }
-                .filter { o.accountId == null || it.accountId == null || o.accountId != it.accountId }
-                .map { inn ->
-                    val expected = Money.convert(o.originalAmount, o.currency, inn.currency, rates)
-                    inn to (inn.originalAmount - expected) / expected.coerceAtLeast(0.01)
+                .filter { it.kind == MoveKind.In && it.transferId == null && it.incomeId == null && it.id !in used }
+                .filter { val d = ChronoUnit.DAYS.between(o.date, it.date); d in 0..(if (it.currency == o.currency) 3 else 5) }
+                .filter { val i = acc(it); oAcc == null || i == null || oAcc != i }
+                .mapNotNull { inn ->
+                    if (inn.currency == o.currency) {
+                        val gap = (inn.originalAmount - o.originalAmount) / o.originalAmount.coerceAtLeast(0.01)
+                        val i = acc(inn)
+                        val apart = (oAcc != null && i != null) || Duplicates.bankOf(o) != Duplicates.bankOf(inn) ||
+                            ownWords.containsMatchIn(o.summary + " " + o.merchant) || ownWords.containsMatchIn(inn.summary + " " + inn.merchant)
+                        if (apart && gap in -0.02..0.0001) inn to gap else null
+                    } else {
+                        val expected = Money.convert(o.originalAmount, o.currency, inn.currency, rates)
+                        // A bank's rate is a little worse than the market, never much better.
+                        val gap = (inn.originalAmount - expected) / expected.coerceAtLeast(0.01)
+                        if (gap in -0.06..0.02) inn to gap else null
+                    }
                 }
-                // A bank's rate is a little worse than the market, never much better.
-                .filter { (_, gap) -> gap in -0.06..0.02 }
                 .minByOrNull { (inn, gap) -> abs(gap) + ChronoUnit.DAYS.between(o.date, inn.date) * 0.002 }
                 ?: continue
             used += best.first.id

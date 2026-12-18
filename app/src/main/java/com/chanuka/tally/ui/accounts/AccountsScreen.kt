@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.chanuka.tally.domain.Account
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import com.chanuka.tally.ui.components.*
 import com.chanuka.tally.domain.AccountKind
 import com.chanuka.tally.domain.Deposit
 import com.chanuka.tally.domain.Income
@@ -120,7 +121,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                             a.currency != com.chanuka.tally.domain.Display.currency -> "≈ ${com.chanuka.tally.domain.Display.currency} ${if (hidden) "••••" else exact(com.chanuka.tally.domain.Display.of(tally.inQar(bal, a.currency)))}"
                             a.cardLast4 != null -> "•••• ${a.cardLast4}"
                             else -> "Since ${a.openingDate.format(dateFormat)}"
-                        },
+                        } + if (a.primary) " · Main" else "",
                         leading = { IconTile(if (a.kind == AccountKind.Cash) Lucide.Wallet else Lucide.Landmark) },
                         value = amt(a.currency, bal),
                         onClick = { if (a.id > 0 || a.kind == AccountKind.Cash) sheet = a },
@@ -128,6 +129,37 @@ fun AccountsScreen(onBack: () -> Unit) {
                 }
                 if (accounts.isEmpty()) ListRow("Add your first account", subtitle = "Type a balance you know. Tally never connects to your bank.",
                     leading = { IconTile(Lucide.Plus) }, chevron = true, onClick = { sheet = "account" })
+            }
+        }
+        // The bank's own balance, from its latest email, beside Tally's at that moment.
+        val checks = com.chanuka.tally.domain.Money.checks(tally.allAccounts, tally.allPurchases, tally.allIncomes, tally.rates).filter { it.off && it.account.company == tally.isCompany }
+        items(checks.size, key = { "bal" + checks[it].account.id }) { i ->
+            val k = checks[i]
+            val scope = rememberCoroutineScope()
+            val snackbar = com.chanuka.tally.ui.LocalSnackbar.current
+            TallyBanner(
+                "${k.account.name} doesn't match your bank",
+                "Your bank said ${k.account.currency} ${exact(k.bankSaid)} on ${k.on.format(dateFormat)}. Tally had ${k.account.currency} ${exact(k.tallyHas)} then. " +
+                    "A payment may be missing, counted twice or on another account.",
+                BannerKind.Warning, action = "Use the bank's balance",
+                onAction = { scope.launch { tally.repo?.correctBalance(k.account.id, k.bankSaid, k.on); snackbar.showSnackbar("${k.account.name} now matches your bank") } },
+            )
+        }
+        // Payments from emails that land on no account, to place.
+        val loose = com.chanuka.tally.domain.Money.offAccount(tally.allPurchases.filter { it.company == tally.isCompany }, tally.allAccounts)
+        if (loose.isNotEmpty() && accounts.any { it.kind == AccountKind.Bank }) {
+            item {
+                TallyCard(Modifier.enterOnce(3), padding = 16.dp, onClick = { sheet = "loose" }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(Lucide.Landmark)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${loose.size} ${if (loose.size == 1) "payment isn't" else "payments aren't"} on an account", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                            Text("Choose which account paid, or set a main account", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+                        }
+                        Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         }
         if (tally.movesToCheck.isNotEmpty()) {
@@ -202,6 +234,7 @@ fun AccountsScreen(onBack: () -> Unit) {
     }
     when (val s = sheet) {
         "account" -> AccountSheet(null) { sheet = null }
+        "loose" -> LooseSheet { sheet = null }
         "income" -> IncomeSheet(null) { sheet = null }
         "deposit" -> DepositSheet(null) { sheet = null }
         is Account -> AccountSheet(s) { sheet = null }
@@ -310,4 +343,26 @@ private fun MoneyInCard(moves: List<com.chanuka.tally.domain.Purchase>, accounts
         }
         Text("Transfers to your own accounts and money received never count as spending.", style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
     }
+}
+
+
+/** Payments not on any account: tap one to choose which account paid it. */
+@Composable
+private fun LooseSheet(onDone: () -> Unit) {
+    val tally = LocalTally.current
+    val c = LocalTallyColors.current
+    var open by remember { mutableStateOf<com.chanuka.tally.domain.Purchase?>(null) }
+    val loose = com.chanuka.tally.domain.Money.offAccount(tally.allPurchases.filter { it.company == tally.isCompany }, tally.allAccounts)
+        .sortedByDescending { it.date }
+    com.chanuka.tally.ui.components.TallySheet(onDone, title = "Not on an account",
+        subtitle = "These came from emails that don't show a card Tally knows. Tap one to choose its account, or make an account the main one so payments like these land there.") {
+        if (loose.isEmpty()) Text("All placed.", style = MaterialTheme.typography.bodyLarge, color = c.soft)
+        ListCard {
+            loose.take(80).forEachIndexed { i, p ->
+                if (i > 0) ThinDivider()
+                com.chanuka.tally.ui.home.PurchaseRow(p, onClick = { open = p })
+            }
+        }
+    }
+    open?.let { p -> com.chanuka.tally.ui.transactions.AccountPickerSheet(p) { open = null } }
 }

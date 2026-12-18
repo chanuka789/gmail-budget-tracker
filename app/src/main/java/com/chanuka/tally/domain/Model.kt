@@ -88,6 +88,10 @@ data class Purchase(
     val transferId: Long? = null,
     /** The salary or income in Accounts that this received money is. */
     val incomeId: Long? = null,
+    /** The email address it came from. */
+    val fromAddress: String? = null,
+    /** The balance the bank's email gave after this payment, to check Tally's own. */
+    val balanceAfter: Double? = null,
 ) {
     val book: Book get() = if (company) Book.Company else Book.Personal
 }

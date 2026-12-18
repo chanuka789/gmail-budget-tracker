@@ -146,12 +146,14 @@ class GmailSync(
                 minuteOfDay = at.hour * 60 + at.minute,
                 sources = "Email",
                 sender = ReceiptParsers.senderName(email.from),
+                fromAddress = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+").find(email.from)?.value?.lowercase(),
                 summary = email.subject.take(140),
                 cardLast4 = found.cardLast4,
                 isWithdrawal = found.isWithdrawal,
                 needsCheck = !found.confident,
                 domain = if (kind == "spend") domain ?: ReceiptParsers.merchantSite(email.from, found.merchant) else null,
                 kind = kind,
+                balanceAfter = found.balance,
             )
             items += row
             // A transfer's bank charge is spending of its own, so it shows in your spending as a bank fee.

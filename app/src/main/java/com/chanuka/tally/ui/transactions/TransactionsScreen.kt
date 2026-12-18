@@ -31,6 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -80,10 +84,10 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 private val dayHeader = DateTimeFormatter.ofPattern("EEEE d MMMM")
-private val fullDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
+internal val fullDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
 
 @Composable
-fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
+fun TransactionsScreen(period: Period, onDuplicates: () -> Unit = {}, onPeriod: (Period) -> Unit) {
     val current = YearMonth.now()
     val c = LocalTallyColors.current
     val reduce = LocalReduceMotion.current
@@ -92,7 +96,8 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
     var category by remember { mutableStateOf<Category?>(null) }
     var open by remember { mutableStateOf<Purchase?>(null) }
 
-    val all = LocalTally.current.purchases
+    val tally = LocalTally.current
+    val all = tally.purchases
     val inPeriod = remember(period, all) {
         all.filter { if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month }
     }
@@ -114,6 +119,24 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
         }
         item { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).enterOnce(1)) { PeriodSelector(period, current, onPeriod) } }
         item { SearchField(query, { query = it }, Modifier.enterOnce(2)) }
+        item {
+            // Find duplicates: always here, with how many Tally wants you to look at.
+            val n = tally.duplicates.size
+            Row(
+                Modifier.padding(top = 10.dp).enterOnce(2).clip(Tally.ChipShape).pressable(onClick = onDuplicates)
+                    .semantics { contentDescription = "Find duplicates" }.padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Lucide.Copy, null, tint = c.accent, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Find duplicates", style = MaterialTheme.typography.titleSmall, color = c.accent)
+                if (n > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("$n to check", style = MaterialTheme.typography.labelMedium, color = Color.White,
+                        modifier = Modifier.clip(Tally.ChipShape).background(c.ember).padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+            }
+        }
         item {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -198,20 +221,28 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
     }
 }
 
-/** The design's filter chip: glass pill, or solid ember when chosen. */
+/**
+ * The design's filter chip: a glass pill, filled with ember and white text when chosen.
+ * The chip keeps one shape of drawing whether chosen or not, and only its colours change, so a chosen chip can never
+ * end up drawn white on white.
+ */
 @Composable
 fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalTallyColors.current
+    val fill by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0f, androidx.compose.animation.core.tween(180), label = "chip")
+    val ink by androidx.compose.animation.animateColorAsState(if (selected) Color.White else c.ink, androidx.compose.animation.core.tween(180), label = "chipInk")
+    val brush = remember(c.emberLight, c.ember) { Brush.linearGradient(listOf(c.emberLight, c.ember)) }
     Text(
         label,
         style = MaterialTheme.typography.labelMedium,
-        color = if (selected) Color.White else c.ink,
+        color = ink,
         modifier = Modifier
-            .let {
-                if (selected) it.clip(Tally.ChipShape).background(Brush.linearGradient(listOf(c.emberLight, c.ember))).border(1.dp, Color.White.copy(alpha = 0.6f), Tally.ChipShape)
-                else it.glass(Tally.ChipShape, strong = true, elevation = 5.dp).clip(Tally.ChipShape)
-            }
+            .glass(Tally.ChipShape, strong = true, elevation = 5.dp)
+            .clip(Tally.ChipShape)
+            .drawBehind { if (fill > 0f) drawRect(brush, alpha = fill) }
+            .border(1.dp, Color.White.copy(alpha = 0.6f * fill), Tally.ChipShape)
             .pressable(onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 15.dp, vertical = 10.dp),
     )
 }
@@ -280,14 +311,27 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
                 Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
             }
         }
+        if (p.kind == com.chanuka.tally.domain.MoveKind.Spend || p.kind == com.chanuka.tally.domain.MoveKind.Out || p.kind == com.chanuka.tally.domain.MoveKind.In) {
+            Spacer(Modifier.height(12.dp))
+            PaidFromCard(p) { next = "account" }
+        }
+        if (p.kind == com.chanuka.tally.domain.MoveKind.Spend && !p.isWithdrawal && p.category != Category.Subscriptions) {
+            Spacer(Modifier.height(12.dp))
+            TallyCard(padding = 16.dp, onClick = { next = "subscription" }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.Repeat2, null, tint = c.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Make it a subscription", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                        Text("It moves to Subscriptions with its renewal date", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+                    }
+                    Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
         if (p.gmailId != null) {
             Spacer(Modifier.height(12.dp))
-            SecondaryButton("Open in Gmail", {
-                val ok = runCatching {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://mail.google.com/mail/u/0/#all/${p.gmailId}")))
-                }.isSuccess
-                if (!ok) scope.launch { snackbar.showSnackbar("Couldn't open Gmail") }
-            }, Modifier.fillMaxWidth())
+            SecondaryButton("See the email", { next = "email" }, Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -300,15 +344,10 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
         "category" -> com.chanuka.tally.ui.sheets.ChangeCategorySheet(p) { next = null; onDismiss() }
         "split" -> com.chanuka.tally.ui.sheets.SplitCashSheet(p) { next = null; onDismiss() }
         "side" -> MoveSideSheet(p) { moved -> next = null; if (moved) onDismiss() }
-        "delete" -> com.chanuka.tally.ui.components.TallyDialog(
-            title = "Delete this payment?",
-            text = if (p.gmailId != null) "It leaves your totals. The email stays in Gmail and won't be read again." else "It leaves your totals.",
-            confirmText = "Delete",
-            onConfirm = { scope.launch { tally.repo?.deletePurchase(p); snackbar.showSnackbar("Deleted") }; next = null; onDismiss() },
-            onDismiss = { next = null },
-            icon = Lucide.Trash,
-            destructive = true,
-        )
+        "delete" -> DeleteSheet(p) { deleted -> next = null; if (deleted) onDismiss() }
+        "account" -> AccountPickerSheet(p) { next = null }
+        "subscription" -> MakeSubscriptionSheet(p) { next = null; onDismiss() }
+        "email" -> EmailSheet(p) { next = null }
     }
 }
 

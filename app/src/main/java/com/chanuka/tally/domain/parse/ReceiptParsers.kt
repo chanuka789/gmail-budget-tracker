@@ -26,6 +26,8 @@ data class ParsedReceipt(
     val direction: Direction = Direction.Spent,
     /** A bank charge the email names separately, in [currency]. */
     val fee: Double? = null,
+    /** The account's available balance the bank's email gave after this payment. */
+    val balance: Double? = null,
 )
 
 /** Which way the money went. Only [Spent] counts as spending. */
@@ -56,8 +58,15 @@ object ReceiptParsers {
     )
     private val offerSubject = Regex("""(?i)(\d+\s?% off|\boffer\b|\bdeal\b|\bsale\b|\bpromo|\bvoucher|\bcoupon)""")
 
+    /**
+     * Subjects of an order's later emails, which repeat the amount but are no new payment:
+     * on its way, shipped, out for delivery, ready for pickup, cancelled, a return, a request to rate it.
+     */
+    private val laterOrderSubject = Regex("""(?i)(\bon (?:its|the) way\b|\bdispatched\b|\bhas (?:been )?shipped\b|\bshipping (?:update|confirmation|notification)\b|\bout for delivery\b|\bready for (?:pick-?up|collection)\b|\btrack your (?:order|package|parcel|shipment)\b|\brate your\b|\bhow was your\b|\breview your\b|\bcancel(?:l)?ed\b|\bcancellation\b|\breturn (?:request|received|initiated|approved)\b|\bdelivery (?:update|attempt)\b)""")
+
     /** True when the email talks about money that wasn't spent, so it is never counted. */
     fun notSpending(email: EmailIn): Boolean =
+        laterOrderSubject.containsMatchIn(email.subject) ||
         notSpendingText.containsMatchIn(email.subject + "\n" + email.text.take(3000)) ||
             (offerSubject.containsMatchIn(email.subject) && totalLine.find(email.text) == null)
 
@@ -103,6 +112,12 @@ object ReceiptParsers {
     private val feeLine = Regex("""(?i)\b(?:charges?|fees?|commission)\b[^\d\n]{0,20}?(?:(QAR|QR|USD|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR))""")
     private val salaryWord = Regex("""(?i)\bsalary\b|\bpayroll\b|\bWPS\b""")
 
+    /** "Available balance: QAR 12,480.50", "Avl Bal QAR 12,480.50", "Current balance is LKR 640,000.00". */
+    private val balanceLine = Regex("""(?i)\b(?:available|avail\.?|avl\.?|current|ledger|closing|account)\s+bal(?:ance)?\.?\s*(?:is|:|-)?\s*(?:QAR|QR|USD|LKR|Rs\.?|AED)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+
+    /** The account's balance an email gives, if any. */
+    fun findBalance(text: String): Double? = balanceLine.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+
     /** A fee the email names on its own line, like "Charges: QAR 15.00". */
     fun findFee(text: String): Double? = feeLine.find(text)?.let { m ->
         (m.groupValues[2].ifBlank { m.groupValues[3] }).replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }
@@ -114,9 +129,13 @@ object ReceiptParsers {
      */
     private fun bank(bankName: String, defaultCurrency: String, vararg domains: String) = object : ReceiptReader {
         override fun canRead(email: EmailIn) = from(email, *domains)
-        override fun read(email: EmailIn): ParsedReceipt? {
-            val text = email.subject + "\n" + email.text
-            val amountAt = findAmount(email.text) ?: findAmount(email.subject)
+        override fun read(email: EmailIn): ParsedReceipt? = readBank(email)?.let { r -> r.copy(balance = findBalance(email.text)) }
+
+        private fun readBank(email: EmailIn): ParsedReceipt? {
+            // The balance line is taken out first, so its amount is never read as the payment.
+            val body = balanceLine.replace(email.text, " ")
+            val text = email.subject + "\n" + body
+            val amountAt = findAmount(body) ?: findAmount(email.subject)
             val (amount, cur) = amountAt ?: return null
             val currency = cur.ifBlank { defaultCurrency }
             val last4 = findCard(email.text)

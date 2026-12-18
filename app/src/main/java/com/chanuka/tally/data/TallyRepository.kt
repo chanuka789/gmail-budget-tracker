@@ -300,7 +300,7 @@ class TallyRepository private constructor(private val context: Context) {
         try {
             refreshRatesIfOld()
             val rules = money.rules().associate { it.merchantKey to category(it.category) }
-            val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L }.also { added += it } }
+            val store = PurchaseStore { items -> insertNew(items).also { added += it } }
             val client = GmailClient(
                 access,
                 onWait = { secs -> _gmail.value = GmailState.Slowing(secs, done, total, added) },
@@ -398,7 +398,7 @@ class TallyRepository private constructor(private val context: Context) {
             try {
                 refreshRatesIfOld()
                 val rules = money.rules().associate { it.merchantKey to category(it.category) }
-                val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
+                val store = PurchaseStore { items -> insertNew(items) }
                 val client = GmailClient(access, onWait = { _ ->
                     val now = _scan.value
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0, message = "Going slower to stay inside Gmail's limit. Still scanning.")
@@ -489,13 +489,22 @@ class TallyRepository private constructor(private val context: Context) {
         }
         // Transfers home: the sending side and the arriving side, joined.
         val fresh = dao.all().map { it.toDomain() }
-        for (pair in com.chanuka.tally.domain.Moves.pairTransfers(fresh, fresh, r)) {
+        for (pair in com.chanuka.tally.domain.Moves.pairTransfers(fresh, fresh, r, accounts)) {
             val outE = dao.byId(pair.out.id) ?: continue
             val inE = dao.byId(pair.inn.id) ?: continue
-            val toName = accounts.firstOrNull { it.id == inE.accountId }?.name ?: com.chanuka.tally.domain.parse.ReceiptParsers.senderName(inE.sender)
-            val fromName = accounts.firstOrNull { it.id == outE.accountId }?.name ?: "CBQ"
+            val toName = com.chanuka.tally.domain.Money.accountOf(pair.inn, accounts)?.name ?: com.chanuka.tally.domain.parse.ReceiptParsers.senderName(inE.sender)
+            val fromName = com.chanuka.tally.domain.Money.accountOf(pair.out, accounts)?.name ?: com.chanuka.tally.domain.parse.ReceiptParsers.senderName(outE.sender)
             dao.update(outE.copy(transferId = outE.id, merchant = "Transfer to $toName", needsCheck = false))
             dao.update(inE.copy(transferId = outE.id, merchant = "Transfer from $fromName", needsCheck = false, company = outE.company))
+            // In one currency, what didn't arrive is the bank's fee: it's spending, from the sending account, unless the email named it already.
+            val fee = outE.amount - inE.amount
+            if (outE.currency == inE.currency && fee > 0.009 && !dao.isKnown("${outE.sourceKey}:fee") && !dao.isKnown("transfer:${outE.id}:fee")) {
+                dao.insert(outE.copy(
+                    id = 0, sourceKey = "transfer:${outE.id}:fee", merchant = "Transfer charge", category = com.chanuka.tally.domain.Category.Fees.name,
+                    amount = fee, amountQar = com.chanuka.tally.domain.Currency.toQar(fee, outE.currency, r), kind = "spend", transferId = null,
+                    needsCheck = false, linkedKeys = null, balanceAfter = null,
+                ))
+            }
         }
         // One side only, after 5 days: Tally asks what it was.
         for (e in dao.all()) {
@@ -721,23 +730,187 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
-    /** Joins two records of the same payment, e.g. a Wallet notification and the email that came later. */
-    suspend fun merge(keep: Purchase, other: Purchase) {
+    /**
+     * Joins two records of one purchase. The kept one takes the other's card digits and account (so the bank account
+     * still pays it) and its email key (so it's never read again). The joined one is set aside, never deleted for good:
+     * "Restore" on it puts it back as it was.
+     */
+    suspend fun merge(keep: Purchase, other: Purchase, why: String = "You said they're the same payment") {
         val a = db.purchases().byId(keep.id) ?: return
         val b = db.purchases().byId(other.id) ?: return
         val sources = (a.sources.split(",") + b.sources.split(",")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        // The email has the final total (tips included), so its amount wins.
-        val email = if (b.sources.contains("Email")) b else a
         db.purchases().update(
             a.copy(
-                amount = email.amount, amountQar = email.amountQar, currency = email.currency,
-                merchant = if (a.sources.contains("Email")) a.merchant else b.merchant,
-                sources = sources.joinToString(","), summary = email.summary.ifBlank { a.summary },
+                sources = sources.joinToString(","),
                 cardLast4 = a.cardLast4 ?: b.cardLast4, domain = a.domain ?: b.domain,
-                linkedKeys = listOfNotNull(a.linkedKeys, b.sourceKey).joinToString(","), needsCheck = false,
+                accountId = a.accountId ?: b.accountId, note = a.note ?: b.note,
+                category = if (a.category == com.chanuka.tally.domain.Category.Other.name) b.category else a.category,
+                balanceAfter = a.balanceAfter ?: b.balanceAfter,
+                linkedKeys = (listOfNotNull(a.linkedKeys) + listOfNotNull(b.linkedKeys) + b.sourceKey).joinToString(","),
+                needsCheck = false,
             ),
         )
-        db.purchases().delete(b)
+        setAside(b, "merged", keptId = a.id, why = why)
+    }
+
+    private val entityJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    /** Takes a payment out of your totals but keeps it, so it can come back and its email isn't read again. */
+    private suspend fun setAside(e: PurchaseEntity, reason: String, keptId: Long? = null, why: String = "", ruleId: Long? = null) {
+        db.purchases().setAside(
+            com.chanuka.tally.data.db.SetAsideEntity(
+                reason = reason, keptId = keptId, sourceKey = e.sourceKey, json = entityJson.encodeToString(PurchaseEntity.serializer(), e),
+                atMillis = System.currentTimeMillis(), why = why, ruleId = ruleId,
+            ),
+        )
+        db.purchases().delete(e)
+    }
+
+    val setAside: Flow<List<SetAside>> = db.purchases().observeSetAside()
+        .map { l -> l.mapNotNull { s -> runCatching { SetAside(s.id, s.reason, s.keptId, entityJson.decodeFromString(PurchaseEntity.serializer(), s.json).toDomain(), s.why, s.atMillis) }.getOrNull() } }
+        .flowOn(Dispatchers.Default)
+
+    /** Puts a set-aside payment back. A joined one stays apart from then on: Tally won't join those two again. */
+    suspend fun restore(id: Long): Unit = withContext(Dispatchers.Default) {
+        val s = db.purchases().setAsideById(id) ?: return@withContext
+        val e = entityJson.decodeFromString(PurchaseEntity.serializer(), s.json)
+        if (s.reason == "merged") {
+            // The payment that holds it now: the one it was joined into, or whatever that one was joined into later.
+            val holder = db.purchases().all().firstOrNull { k -> k.linkedKeys.orEmpty().split(",").any { it == e.sourceKey } }
+                ?: s.keptId?.let { db.purchases().byId(it) }
+            holder?.let { k ->
+                val keys = k.linkedKeys.orEmpty().split(",").filter { it.isNotBlank() && it != e.sourceKey && it !in e.linkedKeys.orEmpty().split(",") }
+                db.purchases().update(k.copy(linkedKeys = keys.joinToString(",").ifBlank { null }))
+                keepBoth(k.toDomain(), e.toDomain())
+            }
+        }
+        db.purchases().unsetAside(s)
+        db.purchases().insert(e)
+    }
+
+    /** Deleting keeps the payment aside (so the email isn't read again and it can come back) instead of erasing it. */
+    suspend fun deletePurchase(p: Purchase): Unit = withContext(Dispatchers.Default) {
+        db.purchases().byId(p.id)?.let { setAside(it, "deleted", why = "You deleted it") }
+    }
+
+    // ---- Never count emails like this ----
+
+    val blocks: Flow<List<com.chanuka.tally.data.db.EmailBlockEntity>> = db.purchases().observeBlocks()
+
+    /** How a payment's email would be recognised by a "Never count" rule. */
+    private fun blockOf(e: PurchaseEntity) = com.chanuka.tally.data.db.EmailBlockEntity(
+        sender = e.sender, fromAddress = e.fromAddress, subjectShape = com.chanuka.tally.domain.Duplicates.subjectShape(e.summary),
+        example = e.summary.take(120), createdMillis = System.currentTimeMillis(),
+    )
+
+    private fun matches(rule: com.chanuka.tally.data.db.EmailBlockEntity, sender: String, fromAddress: String?, subject: String): Boolean {
+        val who = if (rule.fromAddress != null && fromAddress != null) rule.fromAddress.equals(fromAddress, true) else rule.sender.equals(sender, true)
+        return who && rule.subjectShape == com.chanuka.tally.domain.Duplicates.subjectShape(subject)
+    }
+
+    /** True when a "Never count" rule covers this email. */
+    suspend fun isBlocked(sender: String, fromAddress: String?, subject: String): Boolean =
+        db.purchases().blocks().any { matches(it, sender, fromAddress, subject) }
+
+    /** Other payments now in Tally that the same rule would cover, so the sheet can say how many go with it. */
+    suspend fun likeThis(p: Purchase): Int = withContext(Dispatchers.Default) {
+        val e = db.purchases().byId(p.id) ?: return@withContext 0
+        val rule = blockOf(e)
+        db.purchases().all().count { it.id != e.id && it.sourceKey.startsWith("gmail:") && matches(rule, it.sender, it.fromAddress, it.summary) }
+    }
+
+    /**
+     * "Never count emails like this": removes this payment and every other one from the same sender with the same kind
+     * of subject, and skips such emails from now on. Undoing the rule in Settings brings them all back.
+     */
+    suspend fun neverCount(p: Purchase): Int = withContext(Dispatchers.Default) {
+        val e = db.purchases().byId(p.id) ?: return@withContext 0
+        val rule = blockOf(e)
+        val id = db.purchases().addBlock(rule)
+        val saved = rule.copy(id = id)
+        val hit = db.purchases().all().filter { it.sourceKey.startsWith("gmail:") && matches(saved, it.sender, it.fromAddress, it.summary) || it.id == e.id }
+        hit.forEach { setAside(it, "blocked", why = "Never count emails like this", ruleId = id) }
+        hit.size
+    }
+
+    /** Undoes a "Never count" rule and brings back what it removed. */
+    suspend fun removeBlock(rule: com.chanuka.tally.data.db.EmailBlockEntity): Unit = withContext(Dispatchers.Default) {
+        db.purchases().setAsideByRule(rule.id).forEach { s ->
+            db.purchases().unsetAside(s)
+            db.purchases().insert(entityJson.decodeFromString(PurchaseEntity.serializer(), s.json))
+        }
+        db.purchases().removeBlock(rule)
+    }
+
+    /** Saves new rows from Gmail, leaving out emails a "Never count" rule covers. */
+    private suspend fun insertNew(items: List<PurchaseEntity>): Int {
+        val rules = db.purchases().blocks()
+        val keep = if (rules.isEmpty()) items else items.filterNot { e -> rules.any { matches(it, e.sender, e.fromAddress, e.summary) } }
+        return db.purchases().insertAll(keep).count { it != -1L }
+    }
+
+    // ---- Accounts: chosen by hand, main accounts, and the bank's own balance ----
+
+    /** Puts a payment on an account by hand, or on none ([com.chanuka.tally.domain.NO_ACCOUNT]); null lets Tally choose again. */
+    suspend fun setAccount(p: Purchase, accountId: Long?): Unit = withContext(Dispatchers.Default) {
+        db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(accountId = accountId)) }
+    }
+
+    /** Makes an account the main one for its money (LKR, or QAR and USD), on its side; the others stop being main. */
+    suspend fun setPrimary(a: Account, primary: Boolean): Unit = withContext(Dispatchers.Default) {
+        val all = money.accounts().map { it.toDomain() }
+        if (primary) all.filter { it.id != a.id && it.primary && it.zone == a.zone && it.company == a.company }
+            .forEach { money.saveAccount(it.copy(primary = false).toEntity()) }
+        money.saveAccount(a.copy(primary = primary).toEntity())
+    }
+
+    /** Tally's balance for an account today, from what's saved now. */
+    suspend fun balanceOf(accountId: Long, until: java.time.LocalDateTime? = null): Double? = withContext(Dispatchers.Default) {
+        val every = money.accounts().map { it.toDomain() }
+        val a = every.firstOrNull { it.id == accountId } ?: return@withContext null
+        com.chanuka.tally.domain.Money.balance(
+            a, db.purchases().all().map { it.toDomain() }, money.incomes().map { it.toDomain() }, rates.value,
+            until?.toLocalDate() ?: LocalDate.now(), every, until,
+        )
+    }
+
+    /** Makes Tally's balance for an account [real] (what the bank shows), by moving its starting balance. */
+    suspend fun correctBalance(accountId: Long, real: Double, until: java.time.LocalDateTime? = null): Unit = withContext(Dispatchers.Default) {
+        val now = money.accounts().firstOrNull { it.id == accountId } ?: return@withContext
+        val has = balanceOf(accountId, until) ?: return@withContext
+        money.saveAccount(now.copy(openingBalance = now.openingBalance + (real - has)))
+    }
+
+    // ---- A payment's own email ----
+
+    /** The email a payment came from, read again from Gmail (Tally keeps only the subject), and your Gmail address. */
+    suspend fun sourceEmail(p: Purchase): kotlin.Pair<com.chanuka.tally.domain.parse.EmailIn, String?>? = withContext(Dispatchers.IO) {
+        val id = p.gmailId?.substringBefore(":") ?: return@withContext null
+        val token = (runCatching { GoogleAuth.authorize(context) }.getOrNull() as? GoogleAuth.Result.Token)?.accessToken ?: return@withContext null
+        val client = GmailClient(token)
+        val mail = runCatching { client.fetch(id) }.getOrNull() ?: return@withContext null
+        val me = prefsSp.getString(KEY_GMAIL_ADDRESS, null) ?: client.address()?.also { prefsSp.edit().putString(KEY_GMAIL_ADDRESS, it).apply() }
+        mail to me
+    }
+
+    // ---- Subscriptions ----
+
+    /** Makes a payment a subscription: it shows under Subscriptions, renewing on its cycle from this payment's date. */
+    suspend fun makeSubscription(p: Purchase, cycle: String): Unit = withContext(Dispatchers.Default) {
+        val next = when (cycle) { "Weekly" -> p.date.plusWeeks(1); "Yearly" -> p.date.plusYears(1); else -> p.date.plusMonths(1) }
+        var d = next
+        val today = LocalDate.now()
+        while (d.isBefore(today)) d = when (cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
+        val existing = money.subscriptions().firstOrNull { merchantKey(it.name) == merchantKey(p.merchant) && it.company == p.company }
+        money.saveSubscription(
+            (existing ?: com.chanuka.tally.data.db.SubscriptionEntity(
+                name = p.merchant, domain = p.domain, category = com.chanuka.tally.domain.Category.Subscriptions.name, amount = p.originalAmount,
+                currency = p.currency, cycle = cycle, nextRenewalEpochDay = d.toEpochDay(), active = true, autoDetected = false, company = p.company,
+            )).copy(amount = p.originalAmount, currency = p.currency, cycle = cycle, nextRenewalEpochDay = d.toEpochDay(), active = true),
+        )
+        // The payment and the next ones from this merchant count as subscriptions.
+        db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(category = com.chanuka.tally.domain.Category.Subscriptions.name)) }
+        money.saveRule(com.chanuka.tally.data.db.MerchantRuleEntity(merchantKey(p.merchant), com.chanuka.tally.domain.Category.Subscriptions.name, p.domain))
     }
 
     // ---- Payment notifications and duplicates ----
@@ -777,28 +950,26 @@ class TallyRepository private constructor(private val context: Context) {
     }
 
     /**
-     * Joins a notification and an email that are one payment. Clear matches are joined at once.
-     * Unsure ones are asked to DeepSeek when "Help with unsure matches" is on; otherwise they wait for you.
+     * Finds one purchase saved more than once, from any source, in all your payments (so older copies are cleaned up too).
+     * Sure ones are joined at once (and can be restored); unsure ones wait for you in Find duplicates.
      */
     suspend fun dedupe(): Unit = withContext(Dispatchers.Default) {
-        val recent = db.purchases().between(LocalDate.now().minusDays(10).toEpochDay(), LocalDate.now().plusDays(1).toEpochDay()).map { it.toDomain() }
-            .filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
-        val pairs = com.chanuka.tally.domain.Matcher.pairs(recent, _ignoredPairs.value)
-        val a = if (prefs.value.smartMatch) assistant() else null
-        for ((n, e, m) in pairs) {
-            when (m) {
-                com.chanuka.tally.domain.Match.Same -> merge(e, n)
-                com.chanuka.tally.domain.Match.Maybe -> if (a != null) {
-                    val hours = kotlin.math.abs(java.time.Duration.between(n.date.atTime(n.time), e.date.atTime(e.time)).toMinutes()) / 60.0
-                    when (runCatching { a.samePayment(n.merchant, n.amount, e.merchant, e.amount, hours) }.getOrNull()) {
-                        true -> merge(e, n)
-                        false -> keepBoth(n, e)
-                        null -> Unit
-                    }
-                }
-                else -> Unit
-            }
-        }
+        val all = db.purchases().all().map { it.toDomain() }
+        val pairs = com.chanuka.tally.domain.Duplicates.find(all, _ignoredPairs.value)
+        for (pr in pairs.filter { it.level == com.chanuka.tally.domain.Duplicates.Level.Sure }) merge(pr.keep, pr.drop, pr.why)
+    }
+
+    /** Once after an update: joins copies already saved before Tally could catch them, so old months are right too. */
+    suspend fun cleanUpOnce(): Unit = withContext(Dispatchers.Default) {
+        if (prefsSp.getBoolean(KEY_CLEANED, false)) return@withContext
+        dedupe()
+        prefsSp.edit().putBoolean(KEY_CLEANED, true).apply()
+    }
+
+    /** Pairs that may be one purchase, for you to merge or keep both. */
+    suspend fun possibleDuplicates(): List<com.chanuka.tally.domain.Duplicates.Pair> = withContext(Dispatchers.Default) {
+        com.chanuka.tally.domain.Duplicates.find(db.purchases().all().map { it.toDomain() }, _ignoredPairs.value)
+            .filter { it.level == com.chanuka.tally.domain.Duplicates.Level.Maybe }
     }
 
     // ---- Daily check ----
@@ -900,8 +1071,9 @@ class TallyRepository private constructor(private val context: Context) {
         override suspend fun subscriptions() = money.subscriptions().filter { it.company == (book == Book.Company) }.map { it.toDomain(rates.value) }
         override suspend fun accounts(): List<Pair<Account, Double>> {
             val all = rows(); val inc = money.incomes().map { it.toDomain() }
-            return money.accounts().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
-                .map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value) }
+            val every = money.accounts().map { it.toDomain() }
+            return every.filter { it.company == (book == Book.Company) }
+                .map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value, accounts = every) }
         }
         override suspend fun incomes() = money.incomes().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
         override suspend fun goal() = if (book == Book.Personal) _goal.value else null
@@ -964,12 +1136,14 @@ class TallyRepository private constructor(private val context: Context) {
         if (next == null) deleteBill(b) else saveBill(b.copy(due = next))
     }
 
-    suspend fun saveAccount(a: Account) {
+    /** Saves an account and returns its id. */
+    suspend fun saveAccount(a: Account): Long {
         val before = money.accounts().firstOrNull { it.id == a.id }
         val id = money.saveAccount(a.toEntity()).takeIf { it > 0 } ?: a.id
         // Turning an account into a company account (or back) moves its payments with it.
         if (before != null && before.company != a.company) db.purchases().setCompanyForAccount(a.id, a.company)
         if (before == null && id > 0) reconcileMoves()
+        return id
     }
     suspend fun deleteAccount(a: Account) { if (a.kind != AccountKind.Cash) money.deleteAccount(a.toEntity()) }
     suspend fun saveDeposit(d: Deposit) { money.saveDeposit(d.toEntity()) }
@@ -1055,6 +1229,8 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_COMPANY_CURRENCY = "company_currency"
         private const val KEY_COMPANY_REG = "company_registration"
         private const val KEY_COMPANY_MERCHANTS = "company_merchants"
+        private const val KEY_GMAIL_ADDRESS = "gmail_address"
+        private const val KEY_CLEANED = "duplicates_cleaned_1_5"
         private const val KEY_RECONCILED = "moves_reconciled_id"
         /** Company budgets are saved under this before the category's name. */
         const val COMPANY_BUDGET = "c:"

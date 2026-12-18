@@ -54,6 +54,46 @@ data class PurchaseEntity(
     val transferId: Long? = null,
     /** The salary or income in Accounts that this received money is, so it isn't counted twice. */
     val incomeId: Long? = null,
+    /** The email address it came from, for "Never count emails like this". */
+    val fromAddress: String? = null,
+    /** The available balance the bank's email gave after this payment. */
+    val balanceAfter: Double? = null,
+)
+
+/**
+ * A payment taken out of your totals, kept so it can come back in one tap and so its email is never read again:
+ * one joined into another ("merged"), one you deleted ("deleted"), or one a "Never count" rule removed ("blocked").
+ */
+@Entity(tableName = "set_aside", indices = [Index("sourceKey")])
+data class SetAsideEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val reason: String,
+    /** The payment it was joined into, for merged ones. */
+    val keptId: Long?,
+    val sourceKey: String,
+    /** The whole payment as it was, to put it back. */
+    val json: String,
+    val atMillis: Long,
+    /** Why Tally joined it, in plain words. */
+    val why: String = "",
+    /** The "Never count" rule that removed it. */
+    val ruleId: Long? = null,
+)
+
+/** "Never count emails like this": emails from this sender with this kind of subject are never read as payments. */
+@kotlinx.serialization.Serializable
+@Entity(tableName = "email_blocks")
+data class EmailBlockEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** The sender's name as Tally shows it. */
+    val sender: String,
+    /** The sender's email address, when known. */
+    val fromAddress: String?,
+    /** The subject with its numbers and dates taken out. */
+    val subjectShape: String,
+    /** A subject it came from, to show in Settings. */
+    val example: String,
+    val createdMillis: Long,
 )
 
 /** What the user taught Tally: this merchant always goes in this category. */
@@ -78,6 +118,8 @@ data class AccountEntity(
     val openingEpochDay: Long,
     val cardLast4: String? = null,
     @ColumnInfo(defaultValue = "0") val company: Boolean = false,
+    /** The main account for its money (see Account.primary). */
+    @ColumnInfo(defaultValue = "0") val primaryAccount: Boolean = false,
 )
 
 @kotlinx.serialization.Serializable
@@ -189,8 +231,20 @@ interface PurchaseDao {
     suspend fun count(): Int
 
     /** True when this email is already a purchase, or was joined into one. */
-    @Query("SELECT COUNT(*) > 0 FROM purchases WHERE sourceKey = :key OR linkedKeys LIKE '%' || :key || '%'")
+    @Query("SELECT (SELECT COUNT(*) FROM purchases WHERE sourceKey = :key OR (',' || linkedKeys || ',') LIKE '%,' || :key || ',%') + (SELECT COUNT(*) FROM set_aside WHERE sourceKey = :key) > 0")
     suspend fun isKnown(key: String): Boolean
+
+    @Insert suspend fun setAside(e: SetAsideEntity): Long
+    @Query("SELECT * FROM set_aside ORDER BY atMillis DESC") fun observeSetAside(): Flow<List<SetAsideEntity>>
+    @Query("SELECT * FROM set_aside WHERE id = :id") suspend fun setAsideById(id: Long): SetAsideEntity?
+    @Query("SELECT * FROM set_aside WHERE ruleId = :ruleId") suspend fun setAsideByRule(ruleId: Long): List<SetAsideEntity>
+    @Delete suspend fun unsetAside(e: SetAsideEntity)
+    @Query("DELETE FROM set_aside WHERE reason = 'merged' AND atMillis < :before") suspend fun forgetOldMerges(before: Long)
+
+    @Query("SELECT * FROM email_blocks ORDER BY createdMillis DESC") fun observeBlocks(): Flow<List<EmailBlockEntity>>
+    @Query("SELECT * FROM email_blocks") suspend fun blocks(): List<EmailBlockEntity>
+    @Insert suspend fun addBlock(b: EmailBlockEntity): Long
+    @Delete suspend fun removeBlock(b: EmailBlockEntity)
 
     @Query("DELETE FROM purchases")
     suspend fun clear()
@@ -271,9 +325,9 @@ interface MoneyDao {
     entities = [
         PurchaseEntity::class, MerchantRuleEntity::class, BudgetEntity::class, AccountEntity::class,
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
-        BillEntity::class,
+        BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -312,10 +366,22 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds the sender's address to payments, and the places for set-aside payments and "Never count" rules. Nothing saved changes. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `fromAddress` TEXT")
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `balanceAfter` REAL")
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `primaryAccount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `set_aside` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `reason` TEXT NOT NULL, `keptId` INTEGER, `sourceKey` TEXT NOT NULL, `json` TEXT NOT NULL, `atMillis` INTEGER NOT NULL, `why` TEXT NOT NULL, `ruleId` INTEGER)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_set_aside_sourceKey` ON `set_aside` (`sourceKey`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `email_blocks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sender` TEXT NOT NULL, `fromAddress` TEXT, `subjectShape` TEXT NOT NULL, `example` TEXT NOT NULL, `createdMillis` INTEGER NOT NULL)")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { instance = it }
         }
     }

@@ -17,7 +17,18 @@ data class Account(
     val cardLast4: String? = null,
     /** A company bank account: its money and spending belong to the company side. */
     val company: Boolean = false,
-)
+    /**
+     * The main account for its money: for an LKR account, every LKR payment with no card number;
+     * for any other account (CBQ in QAR), every QAR or USD payment with no card number.
+     */
+    val primary: Boolean = false,
+) {
+    /** "LKR" for Sri Lankan rupee accounts, "QA" for the rest (QAR, and USD charged to the CBQ card). */
+    val zone get() = if (currency == "LKR") "LKR" else "QA"
+}
+
+/** A payment you said came from no account (cash from someone else, a gift card): Tally leaves it off every balance. */
+const val NO_ACCOUNT = -1L
 
 enum class InterestType(val label: String) { AtMaturity("Paid at maturity"), Monthly("Paid monthly"), Compound("Compounded monthly") }
 
@@ -70,30 +81,78 @@ object Money {
      * A bank account's spending is matched by account or by the card's last 4 digits.
      * The cash wallet gains every ATM withdrawal and loses each cash spend.
      */
+    /** Which of your two kinds of money a payment is: "LKR" (rupees, or a Sri Lankan bank's email) or "QA" (everything else). */
+    fun zoneOf(p: Purchase): String =
+        if (p.currency == "LKR" || Duplicates.bankOf(p).let { it == "Commercial Bank" || it == "Nations Trust" }) "LKR" else "QA"
+
+    /** The main account for a zone, the one on the payment's own side first. */
+    fun primaryFor(zone: String, company: Boolean, accounts: List<Account>): Account? {
+        val main = accounts.filter { it.primary && it.kind == AccountKind.Bank && it.zone == zone }
+        return main.firstOrNull { it.company == company } ?: main.firstOrNull()
+    }
+
+    /**
+     * The account a payment or money move is on, the first that applies:
+     * 1. the one chosen by hand (or none, when you said so), like a cash spend's Cash wallet;
+     * 2. the account whose card's last 4 digits the email shows;
+     * 3. the main account for its money (LKR or QAR/USD).
+     * Null means it comes off no account, and Tally lists it for you to place.
+     */
+    fun accountOf(p: Purchase, accounts: List<Account>): Account? {
+        p.accountId?.let { id -> if (id == NO_ACCOUNT) return null; accounts.firstOrNull { it.id == id }?.let { return it } }
+        p.cardLast4?.let { l4 -> accounts.firstOrNull { it.kind == AccountKind.Bank && it.cardLast4 == l4 }?.let { return it } }
+        return primaryFor(zoneOf(p), p.company, accounts)
+    }
+
+    /** The amount as it left or reached [account]: its own amount when in the account's currency, else the QAR value then, converted. */
+    fun inAccount(p: Purchase, account: Account, rates: Map<String, Double>): Double =
+        if (p.currency == account.currency) p.originalAmount else convert(p.amount, "QAR", account.currency, rates)
+
+    /**
+     * Balance on [today]: the opening balance, plus salaries from Accounts on their paydays, plus money received here
+     * (except a salary already counted that way), minus what was spent or sent from here. The cash wallet also gains
+     * every ATM withdrawal. Only rows up to [until] count, to compare with a balance the bank gave at that moment.
+     */
     fun balance(
         account: Account,
         purchases: List<Purchase>,
         incomes: List<Income>,
         rates: Map<String, Double>,
         today: LocalDate = LocalDate.now(),
+        accounts: List<Account> = listOf(account),
+        until: java.time.LocalDateTime? = null,
     ): Double {
-        val since = purchases.filter { !it.date.isBefore(account.openingDate) && !it.date.isAfter(today) }
+        val since = purchases.filter { !it.date.isBefore(account.openingDate) && !it.date.isAfter(today) &&
+            (until == null || !it.date.atTime(it.time).isAfter(until)) }
         val incomeIn = incomes.filter { it.accountId == account.id }
             .sumOf { i -> paydays(i, today).count { !it.isBefore(account.openingDate) } * convert(i.amount, i.currency, account.currency, rates) }
-        val fromHere = since.filter { p ->
-            p.kind != MoveKind.In && (p.accountId == account.id ||
-                (p.accountId == null && account.kind == AccountKind.Bank && account.cardLast4 != null && p.cardLast4 == account.cardLast4))
-        }
-        // Sent and spent money leaves at its own amount when it was in this account's currency, else at today's rate.
-        fun inHere(p: Purchase) = if (p.currency == account.currency) p.originalAmount else convert(p.amount, "QAR", account.currency, rates)
-        val out = fromHere.sumOf(::inHere)
-        // Money received here, except what is a salary already counted from Accounts.
-        val received = since.filter { it.kind == MoveKind.In && it.accountId == account.id && it.incomeId == null }.sumOf(::inHere)
+        val here = since.filter { accountOf(it, accounts)?.id == account.id }
+        val out = here.filter { it.kind != MoveKind.In }.sumOf { inAccount(it, account, rates) }
+        val received = here.filter { it.kind == MoveKind.In && it.incomeId == null }.sumOf { inAccount(it, account, rates) }
         val cashIn = if (account.kind == AccountKind.Cash) {
-            since.filter { it.isWithdrawal && it.kind == MoveKind.Spend }.sumOf { convert(it.amount, "QAR", account.currency, rates) }
+            since.filter { it.isWithdrawal && it.kind == MoveKind.Spend && it.currency != "LKR" }.sumOf { convert(it.amount, "QAR", account.currency, rates) }
         } else 0.0
         return account.openingBalance + incomeIn + received + cashIn - out
     }
+
+    /** Payments that came from an email but land on no account, for you to place. */
+    fun offAccount(purchases: List<Purchase>, accounts: List<Account>): List<Purchase> =
+        purchases.filter { p -> p.accountId != NO_ACCOUNT && Source.Manual !in p.sources && p.transferId == null && accountOf(p, accounts) == null }
+
+    /** What a bank said the balance was, and what Tally had at that moment. */
+    data class Check(val account: Account, val bankSaid: Double, val tallyHas: Double, val on: java.time.LocalDateTime) {
+        val gap get() = bankSaid - tallyHas
+        val off get() = kotlin.math.abs(gap) > maxOf(1.0, 0.005 * kotlin.math.abs(bankSaid))
+    }
+
+    /** For each account, the newest balance a bank email gave, beside Tally's own at that moment. */
+    fun checks(accounts: List<Account>, purchases: List<Purchase>, incomes: List<Income>, rates: Map<String, Double>): List<Check> =
+        accounts.filter { it.kind == AccountKind.Bank }.mapNotNull { a ->
+            val last = purchases.filter { it.balanceAfter != null && accountOf(it, accounts)?.id == a.id && !it.date.isBefore(a.openingDate) }
+                .maxByOrNull { it.date.atTime(it.time) } ?: return@mapNotNull null
+            val at = last.date.atTime(last.time)
+            Check(a, last.balanceAfter!!, balance(a, purchases, incomes, rates, last.date, accounts, until = at), at)
+        }
 
     /** Interest earned from start to [on] (capped at maturity), in the deposit's currency. */
     fun interestTo(d: Deposit, on: LocalDate): Double {

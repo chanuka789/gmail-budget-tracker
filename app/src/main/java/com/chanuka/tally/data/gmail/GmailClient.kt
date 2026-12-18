@@ -96,6 +96,11 @@ class GmailClient(
         ids
     }
 
+    /** The Gmail address this sign-in reads, to open an email in the Gmail app under the right account. */
+    suspend fun address(): String? = withContext(Dispatchers.IO) {
+        runCatching { get("$BASE/profile")["emailAddress"]?.jsonPrimitive?.content }.getOrNull()
+    }
+
     override suspend fun fetch(id: String): EmailIn = withContext(Dispatchers.IO) {
         val json = get("$BASE/messages/$id?format=full")
         val payload = json["payload"]!!.jsonObject

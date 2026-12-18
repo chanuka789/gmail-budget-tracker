@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -112,7 +114,7 @@ fun TallyApp() {
     val current = YearMonth.now()
     var period by rememberSaveable(stateSaver = PeriodSaver) { mutableStateOf(Period(current)) }
     // On the chat, the bar steps aside while the keyboard is up, so the message box sits right above it.
-    val keyboard = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    val keyboard = WindowInsets.isImeVisible
     val showBar = Tab.entries.any { it.route == route } && !(route == Tab.Chat.route && keyboard)
 
     // Real receipts from Gmail once connected; sample data until then.

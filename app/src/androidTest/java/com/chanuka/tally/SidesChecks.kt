@@ -84,8 +84,8 @@ class SidesChecks {
         rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
             val out = mutableListOf<String>()
             fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
-                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.forEach { out += it.text }
-                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.forEach { out += "[$it]" }
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.forEach { out += it.text }
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }?.forEach { out += "[$it]" }
                 n.children.forEach { walk(it) }
             }
             walk(root); out

@@ -36,9 +36,10 @@ class GmailSync(
     private val rates: Map<String, Double> = emptyMap(),
     private val maxAiCalls: Int = 60,
 ) {
-    suspend fun run(lastSyncMillis: Long?, max: Int = 500): SyncResult {
+    /** The regular check. Emails already in Tally are skipped, so only new ones are read. */
+    suspend fun run(lastSyncMillis: Long?, max: Int = 500, isKnown: suspend (String) -> Boolean = { false }): SyncResult {
         val ids = mail.search(query(lastSyncMillis), max)
-        return readAll(ids, forceAi = false, isKnown = { false }) { _, _ -> }
+        return readAll(ids, forceAi = false, isKnown = isKnown) { _, _ -> }
     }
 
     /**
@@ -59,8 +60,12 @@ class GmailSync(
     ): SyncResult {
         var aiCalls = 0
         var aiProblem: String? = null
+        var added = 0
         val items = mutableListOf<PurchaseEntity>()
+        // Saved in small groups as Tally goes, so a stop halfway keeps what was found and the next run carries on from there.
+        suspend fun flush() { if (items.isNotEmpty()) { added += store.insert(items.toList()); items.clear() } }
         ids.forEachIndexed { i, id ->
+            if (items.size >= 20) flush()
             progress(i, ids.size)
             if (isKnown("gmail:$id")) return@forEachIndexed
             val email = mail.fetch(id)
@@ -102,8 +107,9 @@ class GmailSync(
                 domain = domain,
             )
         }
+        flush()
         progress(ids.size, ids.size)
-        return SyncResult(ids.size, if (items.isEmpty()) 0 else store.insert(items), aiCalls, aiProblem)
+        return SyncResult(ids.size, added, aiCalls, aiProblem)
     }
 
     companion object {

@@ -348,6 +348,16 @@ private fun GmailBanner(tally: TallyState, onScan: () -> Unit) {
             BannerKind.Info, action = "Connect Gmail", onAction = tally.connectGmail,
         )
         is GmailState.Checking -> TallyBanner("Checking your receipts", "This can take a minute the first time.", BannerKind.Info)
+        is GmailState.Slowing -> TallyBanner(
+            "Still checking, a little slower",
+            "Gmail limits how fast apps can read. Tally is pausing ${g.seconds} seconds, then carrying on. Nothing is lost.",
+            BannerKind.Info,
+        )
+        is GmailState.Paused -> TallyBanner(
+            "Paused for a few minutes",
+            "Gmail asked Tally to wait. Everything found so far is saved, and Tally tries again by itself in 5 minutes.",
+            BannerKind.Info,
+        )
         is GmailState.NeedsSignIn -> TallyBanner(
             "Sign in to Gmail again",
             "New receipts can't be read until you do.",

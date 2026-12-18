@@ -47,7 +47,8 @@ jobs:
           TALLY_VERSION_CODE: "1000000"
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tally.jks"
-          TALLY_KEYSTORE_PATH="$RUNNER_TEMP/tally.jks" ./gradlew --no-daemon assembleRelease
+          # Maven Central sometimes answers "too many requests" while Gradle fetches the release checks; wait and try once more.
+          TALLY_KEYSTORE_PATH="$RUNNER_TEMP/tally.jks" ./gradlew --no-daemon assembleRelease || { sleep 90; TALLY_KEYSTORE_PATH="$RUNNER_TEMP/tally.jks" ./gradlew --no-daemon assembleRelease; }
           cp app/build/outputs/apk/release/app-release.apk new.apk
           rm -f "$RUNNER_TEMP/tally.jks"
 

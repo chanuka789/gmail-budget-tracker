@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -66,6 +67,8 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
     var sheet by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val bg = com.chanuka.tally.ui.components.BackgroundCheck.rememberHealth()
+    var checkMinutes by remember { mutableIntStateOf(com.chanuka.tally.work.MailWorker.minutes(context)) }
     val listenerOn = remember(sheet, p.readNotifications) {
         androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
     }
@@ -135,9 +138,9 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                     Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Disconnect Google", "Stop reading Gmail; your saved spending stays", onClick = { sheet = "disconnect" })
                 }
                 if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
-                    val bg = com.chanuka.tally.ui.components.BackgroundCheck.rememberHealth()
+                    Row(com.chanuka.tally.ui.theme.Lucide.Clock, "Check Gmail every", com.chanuka.tally.work.MailWorker.label(checkMinutes), onClick = { sheet = "interval" })
                     Row(com.chanuka.tally.ui.theme.Lucide.RefreshCw, "Background checks",
-                        (if (bg.blocked) "Your phone may pause them. Tap to fix." else "Every 15 minutes, even when Tally is closed.") +
+                        (if (bg.blocked) "Your phone may pause them. Tap to fix." else "Running, even when Tally is closed.") +
                             (bg.lastCheckMillis?.let { " Last checked ${com.chanuka.tally.ui.components.BackgroundCheck.ago(it)}." } ?: ""),
                         onClick = { com.chanuka.tally.ui.components.BackgroundCheck.fix(context) })
                 }
@@ -248,6 +251,14 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     }
     if (sheet == "company") com.chanuka.tally.ui.sheets.CompanySettingsSheet { sheet = null }
     if (sheet == "bills") BillsListSheet { sheet = null }
+    if (sheet == "interval") com.chanuka.tally.ui.components.TallySheet({ sheet = null }, title = "Check Gmail every",
+        subtitle = "How often Tally looks for new payment emails while the app is closed. 15 minutes is the shortest Android allows; longer saves battery.") {
+        com.chanuka.tally.work.MailWorker.CHOICES.forEach { m ->
+            com.chanuka.tally.ui.sheets.SwitchLine(com.chanuka.tally.work.MailWorker.label(m), if (m == 15) "The default" else null, checkMinutes == m) { on ->
+                if (on) { com.chanuka.tally.work.MailWorker.setMinutes(context, m); checkMinutes = m; sheet = null }
+            }
+        }
+    }
     SettingsSheets(sheet) { sheet = null }
 }
 

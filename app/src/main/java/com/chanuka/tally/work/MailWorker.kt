@@ -59,11 +59,31 @@ class MailWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     companion object {
-        fun schedule(context: Context) {
-            val req = PeriodicWorkRequestBuilder<MailWorker>(15, TimeUnit.MINUTES)
+        /** How often you chose to check Gmail, in minutes. 15 is the shortest Android allows for background work. */
+        val CHOICES = listOf(15, 30, 60, 180, 360)
+
+        fun minutes(context: Context): Int =
+            context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE).getInt("check_minutes", 15).takeIf { it in CHOICES } ?: 15
+
+        fun label(m: Int) = when {
+            m < 60 -> "$m minutes"
+            m == 60 -> "1 hour"
+            else -> "${m / 60} hours"
+        }
+
+        fun schedule(context: Context, changed: Boolean = false) {
+            val req = PeriodicWorkRequestBuilder<MailWorker>(minutes(context).toLong(), TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("tally-mail", ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                "tally-mail", if (changed) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP, req,
+            )
+        }
+
+        /** Saves a new interval and puts the background check on it straight away. */
+        fun setMinutes(context: Context, m: Int) {
+            context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE).edit().putInt("check_minutes", m).apply()
+            schedule(context, changed = true)
         }
     }
 }

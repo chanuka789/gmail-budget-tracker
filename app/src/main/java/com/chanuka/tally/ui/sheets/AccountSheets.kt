@@ -52,6 +52,11 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
     var balance by remember { mutableStateOf(existing?.let { fmt(it.openingBalance) } ?: "") }
     var date by remember { mutableStateOf(existing?.openingDate ?: LocalDate.now()) }
     var last4 by remember { mutableStateOf(existing?.cardLast4 ?: "") }
+    // The first bank account of its kind is the main one unless you say otherwise.
+    val zoneNow = if (currency == "LKR") "LKR" else "QA"
+    val hasMain = tally.allAccounts.any { it.primary && it.zone == zoneNow && it.company == (existing?.company ?: tally.isCompany) && it.id != existing?.id }
+    var primary by remember(zoneNow) { mutableStateOf(existing?.primary ?: !hasMain) }
+    var real by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     // A balance can be zero or below zero (an overdraft).
     val opening = com.chanuka.tally.domain.Amounts.read(balance, allowZero = true, allowNegative = true)
@@ -77,6 +82,23 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
             Spacer(Modifier.height(2.dp))
             TallyField(last4, { last4 = it.filter(Char::isDigit).take(4) }, "Card's last 4 digits (optional)", number = true,
                 hint = "Card spends from receipts then count here")
+            Spacer(Modifier.height(4.dp))
+            SwitchLine(
+                "Main account",
+                if (currency == "LKR") "Every LKR payment with no card number comes off this account, like transfers home and Sri Lankan bank emails."
+                else "Every QAR or USD payment with no card number comes off this account, like CBQ emails and shop receipts.",
+                primary, { primary = it },
+            )
+            if (hasMain && primary) Text(
+                "Your other main ${if (currency == "LKR") "LKR" else "QAR and USD"} account stops being the main one.",
+                style = MaterialTheme.typography.bodyMedium, color = com.chanuka.tally.ui.theme.LocalTallyColors.current.soft,
+            )
+        }
+        if (existing != null && existing.id > 0) {
+            Spacer(Modifier.height(8.dp))
+            val now = tally.balance(existing)
+            TallyField(real, { real = it }, "Correct the balance (optional)", number = true,
+                hint = "Tally has ${existing.currency} ${"%,.2f".format(now)}. Type what your bank shows today and Tally matches it.")
         }
         Spacer(Modifier.height(24.dp))
         // Save always responds: if something is missing, the box says what.
@@ -84,8 +106,17 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
             tried = true
             if (opening == null || (!isCash && name.isBlank())) return@PrimaryButton
             val a = Account(existing?.id ?: 0, if (isCash) "Cash wallet" else name.trim(), existing?.kind ?: AccountKind.Bank,
-                currency, opening, date, last4.takeIf { it.length == 4 }, company = existing?.company ?: tally.isCompany)
-            scope.launch { tally.repo?.saveAccount(a); snackbar.showSnackbar("Saved ${a.name}") }
+                currency, opening, date, last4.takeIf { it.length == 4 }, company = existing?.company ?: tally.isCompany,
+                primary = !isCash && primary)
+            val realBalance = com.chanuka.tally.domain.Amounts.read(real, allowZero = true, allowNegative = true)
+            scope.launch {
+                val id = tally.repo?.saveAccount(a) ?: a.id
+                val saved = a.copy(id = id)
+                if (!isCash) tally.repo?.setPrimary(saved, primary)
+                // Last, once the account and its main setting are saved, so the bank's number is matched exactly.
+                if (realBalance != null && existing != null) tally.repo?.correctBalance(id, realBalance)
+                snackbar.showSnackbar(if (realBalance != null) "Saved ${a.name} at ${a.currency} ${"%,.2f".format(realBalance)}" else "Saved ${a.name}")
+            }
             onDismiss()
         }, Modifier.fillMaxWidth())
         if (existing != null && !isCash && existing.id > 0) {

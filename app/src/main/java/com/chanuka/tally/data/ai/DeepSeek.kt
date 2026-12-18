@@ -230,8 +230,8 @@ class Assistant(private val api: ChatApi) {
     /** DeepSeek's reading, and whether it clearly said the email isn't money spent. */
     data class Verdict(val receipt: AiText.AiReceipt?, val notSpending: Boolean)
 
-    suspend fun read(email: EmailIn): Verdict {
-        val answer = api.ask(AiText.receiptSystem, AiText.receiptUser(email.from, email.subject, email.text))
+    suspend fun read(email: EmailIn, learned: List<String> = emptyList()): Verdict {
+        val answer = api.ask(AiText.receiptSystem, AiText.receiptUser(email.from, email.subject, email.text, learned))
         return Verdict(AiText.readReceipt(answer), AiText.saysNotSpending(answer))
     }
 

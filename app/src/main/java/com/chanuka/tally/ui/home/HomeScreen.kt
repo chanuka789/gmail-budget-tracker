@@ -103,7 +103,7 @@ import kotlin.math.abs
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
-fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit, onOpen: (String) -> Unit = {}) {
+fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit, onOpen: (String) -> Unit = {}, onReview: () -> Unit = onSeeAll) {
     val today = LocalDate.now()
     val current = YearMonth.from(today)
     val tally = LocalTally.current
@@ -158,6 +158,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 )
             }
             item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
+            item { com.chanuka.tally.ui.components.BackgroundCheck.Card(gmailLinked(tally.gmail)) }
             if (tally.movesToCheck.isNotEmpty()) {
                 item {
                     TallyBanner(
@@ -172,18 +173,16 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     TallyBanner(
                         "${tally.unsure.size} ${if (tally.unsure.size == 1) "payment" else "payments"} to check",
                         "Tally wasn't sure about these. A quick look keeps your totals right.",
-                        BannerKind.Warning, action = "Review", onAction = onSeeAll,
+                        BannerKind.Warning, action = "Review", onAction = onReview,
                     )
                 }
             }
-            tally.duplicates.firstOrNull()?.let { (note, email) ->
+            if (tally.duplicates.isNotEmpty()) {
                 item {
-                    com.chanuka.tally.ui.components.SamePaymentPrompt(
-                        first = "Notification · ${note.date.format(dayFormat)} ${note.time}" to "${note.merchant} · ${formatQar(note.amount)}",
-                        second = "Email · ${email.date.format(dayFormat)} ${email.time}" to "${email.merchant} · ${formatQar(email.amount)}",
-                        amount = formatQar(email.amount),
-                        onYes = { scope.launch { tally.repo?.merge(email, note) } },
-                        onNo = { tally.repo?.keepBoth(note, email) },
+                    TallyBanner(
+                        "${tally.duplicates.size} possible ${if (tally.duplicates.size == 1) "duplicate" else "duplicates"}",
+                        "These may be one purchase saved twice. Have a look, then merge or keep both.",
+                        BannerKind.Warning, action = "Check", onAction = { onOpen("duplicates") },
                     )
                 }
             }
@@ -565,9 +564,16 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
     val c = LocalTallyColors.current
     com.chanuka.tally.ui.components.ListRow(
         title = p.merchant,
-        subtitle = (if (p.isWithdrawal) "Cash withdrawal" else p.category.label) + if (showDate) " · ${p.date.format(dayFormat)}" else "",
+        subtitle = when {
+            p.isWithdrawal -> "Cash to your Cash wallet"
+            p.transferId != null -> "Transfer between your accounts"
+            p.amount < 0 -> "Refund · ${p.category.label}"
+            p.kind == com.chanuka.tally.domain.MoveKind.In -> "Money in"
+            else -> p.category.label
+        } + if (showDate) " · ${p.date.format(dayFormat)}" else "",
         leading = { MerchantLogo(p.merchant, p.category, domain = p.domain) },
-        value = (if (p.isWithdrawal) "→ " else "") + shownExact(p.amount),
+        value = com.chanuka.tally.ui.components.signedAmount(p),
+        valueColor = if (com.chanuka.tally.ui.components.isMoneyIn(p)) c.goodInk else null,
         trailing = if (p.needsCheck) ({ Box(Modifier.size(8.dp).background(Color(0xFFD9A443), RoundedCornerShape(50))) }) else null,
         onClick = onClick,
         modifier = modifier,

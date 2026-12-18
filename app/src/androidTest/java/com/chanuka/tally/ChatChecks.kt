@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -116,19 +117,47 @@ class ChatChecks {
         isWithdrawal = false, needsCheck = false,
     )
 
-    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) =
-        rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) {
+        try { rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
+    }
+
+    /** Which dock tab is marked as open, with the screen's text when it isn't the one expected. */
+    private fun assertSelected(label: String) {
+        val sel = androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Selected, true)
+        try { rule.waitUntil(5_000) { rule.onAllNodes(hasText(label) and sel).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val open = rule.onAllNodes(sel).fetchSemanticsNodes().flatMap { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }.orEmpty().map { it.text } }
+            throw AssertionError("Expected the $label tab, but the open tab is $open. Screen: ${screenText()}", e)
+        }
+    }
+
+    private fun screenText(): String = runCatching {
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
+            val out = mutableListOf<String>()
+            fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.forEach { out += it.text }
+                n.children.forEach { walk(it) }
+            }
+            walk(root); out
+        }.distinct().take(60).joinToString(" | ")
+    }.getOrDefault("?")
 
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
         // Buttons low in a pop-up can sit under the keyboard: scroll them into view first, as a person would.
-        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }.performClick()
+        // The node's own click, not a touch: a row scrolled to the bottom edge sits under the floating dock, so a touch there
+        // would press a dock tab instead.
+        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
     private fun tab(label: String) {
         waitFor(hasText(label))
-        rule.onAllNodes(hasText(label) and hasClickAction()).onLast().performClick()
+        // The tab's own click, not a touch at its centre: a snackbar or a closing sheet can sit over the dock for a moment.
+        rule.onAllNodes(hasText(label) and hasClickAction()).onLast()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
@@ -247,10 +276,14 @@ class ChatChecks {
 
     @Test fun amountsCanBeShownInAnotherCurrency() {
         tab("Settings")
+        waitFor(hasText("Settings"))
         scrollTo(hasText("Show amounts in"))
         tap(hasText("Show amounts in"))
         tap(hasText("USD"))
+        waitFor(hasText("Show amounts in"))
+        assertSelected("Settings")
         tab("Home")
+        assertSelected("Home")
         waitFor(hasText("USD", substring = true), 20_000)
     }
 }

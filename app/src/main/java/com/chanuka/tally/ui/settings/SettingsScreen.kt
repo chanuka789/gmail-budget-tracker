@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -66,6 +67,8 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
     var sheet by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val bg = com.chanuka.tally.ui.components.BackgroundCheck.rememberHealth()
+    var checkMinutes by remember { mutableIntStateOf(com.chanuka.tally.work.MailWorker.minutes(context)) }
     val listenerOn = remember(sheet, p.readNotifications) {
         androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
     }
@@ -134,8 +137,14 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
                     Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Disconnect Google", "Stop reading Gmail; your saved spending stays", onClick = { sheet = "disconnect" })
                 }
+                if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
+                    Row(com.chanuka.tally.ui.theme.Lucide.Clock, "Check Gmail every", com.chanuka.tally.work.MailWorker.label(checkMinutes), onClick = { sheet = "interval" })
+                    Row(com.chanuka.tally.ui.theme.Lucide.RefreshCw, "Background checks",
+                        (if (bg.blocked) "Your phone may pause them. Tap to fix." else "Running, even when Tally is closed.") +
+                            (bg.lastCheckMillis?.let { " Last checked ${com.chanuka.tally.ui.components.BackgroundCheck.ago(it)}." } ?: ""),
+                        onClick = { com.chanuka.tally.ui.components.BackgroundCheck.fix(context) })
+                }
                 Row(com.chanuka.tally.ui.theme.Lucide.KeyRound, "DeepSeek key", aiText, onClick = { sheet = "key" })
-                Row(com.chanuka.tally.ui.theme.Lucide.ShieldCheck, "Test DeepSeek", "Reads 14 made-up emails with your key, no Gmail needed", onClick = { sheet = "aitest" })
                 Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
@@ -151,6 +160,16 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Smart features", 2) {
                 Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
                 Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
+                val removed = tally.setAside.count { it.reason == "deleted" }
+                Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Removed payments", when {
+                    tally.blocks.isEmpty() && removed == 0 -> "Deleted payments and emails you never count"
+                    else -> listOfNotNull("$removed removed".takeIf { removed > 0 }, "${tally.blocks.size} never counted".takeIf { tally.blocks.isNotEmpty() }).joinToString(" · ")
+                }, onClick = { sheet = "removed" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "What Tally learned", when (tally.lessons.size) {
+                    0 -> "Tally learns from your edits and uses them next time"
+                    1 -> "1 shop"
+                    else -> "${tally.lessons.size} shops"
+                }, onClick = { sheet = "lessons" })
             }
         }
         item {
@@ -187,7 +206,9 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                             }).authenticate(com.chanuka.tally.MainActivity.promptInfo())
                     }
                 }
-                Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
+                Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", (com.chanuka.tally.data.backup.DriveBackup.lastBackupMillis(context)?.let { ms ->
+                    "Last " + java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) + " · "
+                } ?: "") + if (p.backup) "daily on" else "daily off", onClick = { sheet = "backup" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Sheet, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
                 Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly report", "Excel or PDF, for ${if (tally.isCompany) tally.company.shownName else "your personal side"}", onClick = { sheet = "report" })
             }
@@ -230,12 +251,22 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     }
     if (sheet == "company") com.chanuka.tally.ui.sheets.CompanySettingsSheet { sheet = null }
     if (sheet == "bills") BillsListSheet { sheet = null }
+    if (sheet == "interval") com.chanuka.tally.ui.components.TallySheet({ sheet = null }, title = "Check Gmail every",
+        subtitle = "How often Tally looks for new payment emails while the app is closed. 15 minutes is the shortest Android allows; longer saves battery.") {
+        com.chanuka.tally.work.MailWorker.CHOICES.forEach { m ->
+            com.chanuka.tally.ui.sheets.SwitchLine(com.chanuka.tally.work.MailWorker.label(m), if (m == 15) "The default" else null, checkMinutes == m) { on ->
+                if (on) { com.chanuka.tally.work.MailWorker.setMinutes(context, m); checkMinutes = m; sheet = null }
+            }
+        }
+    }
     SettingsSheets(sheet) { sheet = null }
 }
 
 @Composable
 private fun SettingsSheets(sheet: String?, close: () -> Unit) {
     when (sheet) {
+        "removed" -> RemovedSheet(close)
+        "lessons" -> LessonsSheet(close)
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet(close)
         "disconnect" -> {
             val tally = LocalTally.current
@@ -257,7 +288,6 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
                 onDismiss = close,
             )
         }
-        "aitest" -> com.chanuka.tally.ui.sheets.DeepSeekTestSheet(close)
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
         "currency" -> com.chanuka.tally.ui.sheets.ShownCurrencySheet(close)

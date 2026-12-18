@@ -43,13 +43,16 @@ fun PurchaseEntity.toDomain() = Purchase(
     company = company,
     transferId = transferId,
     incomeId = incomeId,
+    fromAddress = fromAddress,
+    balanceAfter = balanceAfter,
+    checkReason = checkReason,
 )
 
 fun AccountEntity.toDomain() = Account(
     id, name, if (kind == "Cash") AccountKind.Cash else AccountKind.Bank, currency, openingBalance,
-    LocalDate.ofEpochDay(openingEpochDay), cardLast4, company,
+    LocalDate.ofEpochDay(openingEpochDay), cardLast4, company, primaryAccount,
 )
-fun Account.toEntity() = AccountEntity(id, name, kind.name, currency, openingBalance, openingDate.toEpochDay(), cardLast4, company)
+fun Account.toEntity() = AccountEntity(id, name, kind.name, currency, openingBalance, openingDate.toEpochDay(), cardLast4, company, primary)
 
 fun DepositEntity.toDomain() = Deposit(
     id, bank, currency, principal, ratePercent, LocalDate.ofEpochDay(startEpochDay), LocalDate.ofEpochDay(maturityEpochDay),

@@ -9,6 +9,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -56,7 +58,7 @@ class ScreenPictures {
         subscriptions = com.chanuka.tally.data.SampleData.subscriptions,
     )
 
-    private fun shot(name: String, dark: Boolean, sheet: Boolean = false, state: TallyState = sample, content: @Composable () -> Unit) {
+    private fun shot(name: String, dark: Boolean, sheet: Boolean = false, state: TallyState = sample, before: (() -> Unit)? = null, content: @Composable () -> Unit) {
         if (dark) RuntimeEnvironment.setQualifiers("+night")
         compose.setContent {
             TallyTheme {
@@ -69,6 +71,7 @@ class ScreenPictures {
             }
         }
         compose.mainClock.advanceTimeBy(1500)
+        before?.let { it(); compose.mainClock.advanceTimeBy(800) }
         val file = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
         if (sheet) captureScreenRoboImage(file) else compose.onRoot().captureRoboImage(file)
     }
@@ -110,6 +113,48 @@ class ScreenPictures {
     @Test fun homeYear() = shot("1b_home_year", false) { HomeScreen(Period(YearMonth.now(), wholeYear = true), {}, {}, {}) }
     @Test fun activityLight() = shot("2_activity", false) { TransactionsScreen(period) {} }
     @Test fun activityDark() = shot("2_activity", true) { TransactionsScreen(period) {} }
+    // A chosen category chip, which once showed white on white.
+    @Test fun activityChipLight() = shot("2b_activity_chip", false, before = { pickChip("Transport") }) { TransactionsScreen(period) {} }
+    @Test fun activityChipDark() = shot("2b_activity_chip", true, before = { pickChip("Groceries") }) { TransactionsScreen(period) {} }
+    @Test fun duplicatesLight() = shot("2c_duplicates", false, state = withDuplicates) { com.chanuka.tally.ui.transactions.DuplicatesScreen {} }
+    @Test fun duplicatesDark() = shot("2c_duplicates", true, state = withDuplicates) { com.chanuka.tally.ui.transactions.DuplicatesScreen {} }
+
+    private fun pickChip(label: String) {
+        compose.onAllNodes(androidx.compose.ui.test.hasText(label) and androidx.compose.ui.test.hasClickAction()).onFirst()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    }
+
+    @Test fun reviewLight() = shot("2d_review", false, state = withReview) { com.chanuka.tally.ui.transactions.ReviewScreen({}, {}, {}) }
+    @Test fun reviewDark() = shot("2d_review", true, state = withReview) { com.chanuka.tally.ui.transactions.ReviewScreen({}, {}, {}) }
+    @Test fun splitSheet() = shot("2e_split", false, state = sample) {
+        com.chanuka.tally.ui.transactions.SplitSheet(com.chanuka.tally.domain.Purchase(9100, "LuLu Hypermarket", com.chanuka.tally.domain.Category.Groceries, 300.0,
+            java.time.LocalDate.now().minusDays(1), java.time.LocalTime.of(19, 30), sender = "LuLu", summary = "Your receipt")) {}
+    }
+
+    private val withReview get() = sample.let { s ->
+        val unsure = com.chanuka.tally.domain.Purchase(9010, "Patreon", com.chanuka.tally.domain.Category.Subscriptions, 3.98, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(3, 18), sender = "Commercialbank SMS Service", summary = "Debit Card was used for CAD 1.50 at Patreon",
+            needsCheck = true, checkReason = "The amounts didn't match", currency = "CAD", originalAmount = 1.50, domain = "patreon.com")
+        val refund = com.chanuka.tally.domain.Purchase(9011, "Uber", com.chanuka.tally.domain.Category.Transport, -8.95, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(11, 2), sender = "CBQ", summary = "Refund", domain = "uber.com", needsCheck = true, checkReason = "Tally's AI wasn't sure this is a payment")
+        s.copy(isSample = false, purchases = s.purchases + unsure + refund, allPurchases = s.allPurchases + unsure + refund)
+    }
+
+    private val withDuplicates get() = sample.let { s ->
+        val ride = com.chanuka.tally.domain.Purchase(9001, "Uber", com.chanuka.tally.domain.Category.Transport, 8.95, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(21, 2), sender = "Uber Receipts", summary = "Your Wednesday evening trip with Uber", domain = "uber.com")
+        val alert = com.chanuka.tally.domain.Purchase(9002, "Ubr* Pending.Uber.Com", com.chanuka.tally.domain.Category.Other, 8.95, java.time.LocalDate.now().minusDays(1),
+            java.time.LocalTime.of(21, 4), sender = "CBQ", summary = "Card transaction alert", cardLast4 = "4821")
+        val shop = com.chanuka.tally.domain.Purchase(9003, "Centrepoint", com.chanuka.tally.domain.Category.Shopping, 280.0, java.time.LocalDate.now().minusDays(2),
+            java.time.LocalTime.of(20, 0), sender = "Centrepoint", summary = "Your order 70012345 is confirmed")
+        val bank = com.chanuka.tally.domain.Purchase(9004, "Baby Shop WLL", com.chanuka.tally.domain.Category.Other, 280.0, java.time.LocalDate.now().minusDays(2),
+            java.time.LocalTime.of(20, 1), sender = "CBQ", summary = "Card transaction alert", cardLast4 = "4821")
+        s.copy(
+            duplicates = com.chanuka.tally.domain.Duplicates.find(listOf(shop, bank)),
+            setAside = listOf(com.chanuka.tally.data.SetAside(1, "merged", 9001, alert, "The bank's card alert and the shop's receipt", System.currentTimeMillis())),
+            purchases = s.purchases + ride, allPurchases = s.allPurchases + ride,
+        )
+    }
     @Test fun subscriptionsLight() = shot("3_subscriptions", false) { SubscriptionsScreen() }
     @Test fun subscriptionsDark() = shot("3_subscriptions", true) { SubscriptionsScreen() }
     @Test fun settingsLight() = shot("4_settings", false) { SettingsScreen {} }

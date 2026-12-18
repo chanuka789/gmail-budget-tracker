@@ -25,7 +25,7 @@ object AiText {
 
     val receiptSystem get() = """
         You read one email and decide if it records money the user just spent, received or moved.
-        Reply with JSON only: {"is_receipt": bool, "direction": "spent" | "received" | "sent" | "none",
+        Reply with JSON only: {"is_receipt": bool, "direction": "spent" | "received" | "sent" | "refund" | "none",
         "merchant": string, "amount": number, "fee": number or 0,
         "currency": ISO code like "QAR", "USD", "LKR", "AED", "EUR", "GBP", "SAR" or "INR",
         "category": one of ${Category.entries.joinToString("|") { it.label }},
@@ -34,6 +34,8 @@ object AiText {
         Rules:
         - is_receipt is true only for money that left the user's account or card: a receipt, invoice that was paid,
           card alert, bill payment, or cash taken out at an ATM.
+        - direction "refund" is money a shop or service gave back for an earlier payment (a refund or a reversal);
+          then is_receipt is false, amount is the money given back and merchant is the shop it came from.
         - is_receipt is false for refunds, money received, promotions and discounts, one-time passwords,
           statements or amounts due, delivery or shipping updates, failed or declined payments, and quotes.
         - amount is the final total actually charged, including tips, delivery and fees, without the currency sign.
@@ -49,11 +51,20 @@ object AiText {
         - direction "sent" is a bank transfer or remittance the user sent from their account; then is_receipt is false,
           merchant is the bank, and fee is any transfer charge the email names.
         - direction "none" is anything else, including offers, reminders of a payment still to come, and bills not yet paid.
+        - A bank card alert like "was used for CAD 1.50 at PATREON ... Balance: QAR 962.04" is a payment of CAD 1.50.
+          The "Balance", "Updated balance" or "Available balance" figure is what is left in the account; it is never the amount.
+          Keep the currency the payment was made in.
+        - Cash taken out at an ATM or an exchange house cash machine (for example "City Exchange") is is_atm_withdrawal true.
+        - Only the newest message counts. Older alerts quoted below it are other payments.
+        - One-time passwords, login codes, balance-only notices and statements are direction "none".
+        Read the whole email carefully and think it through before you answer. Then reply with the JSON only.
         If you are not sure it is money spent, set is_receipt false.
     """.trimIndent()
 
     /** The sender's name and company domain stay (they name the shop and its website); every other address is hidden. */
-    fun receiptUser(from: String, subject: String, body: String) = "From: ${sender(from)}\nSubject: $subject\n\n${redact(body)}"
+    fun receiptUser(from: String, subject: String, body: String, learned: List<String> = emptyList()) =
+        (if (learned.isEmpty()) "" else "What the user taught Tally about this sender:\n" + learned.take(5).joinToString("\n") { "- " + it.take(160) } + "\n\n") +
+            "From: ${sender(from)}\nSubject: $subject\n\n${redact(body)}"
 
     private fun sender(from: String): String {
         val name = from.substringBefore("<").trim().trim('"')
@@ -65,12 +76,13 @@ object AiText {
 
     fun readReceipt(answer: String): AiReceipt? {
         val o = obj(answer) ?: return null
+        val refund = o.str("direction")?.lowercase() == "refund"
         val dir = when (o.str("direction")?.lowercase()) {
             "received" -> com.chanuka.tally.domain.parse.Direction.Received
             "sent" -> com.chanuka.tally.domain.parse.Direction.Sent
             else -> com.chanuka.tally.domain.parse.Direction.Spent
         }
-        if (o.bool("is_receipt") != true && dir == com.chanuka.tally.domain.parse.Direction.Spent) return null
+        if (o.bool("is_receipt") != true && dir == com.chanuka.tally.domain.parse.Direction.Spent && !refund) return null
         val amount = o["amount"]?.jsonPrimitive?.let { it.doubleOrNull ?: it.contentOrNull?.let(::numberIn) } ?: return null
         if (amount <= 0 || amount > 1_000_000) return null
         val code = o.str("currency")?.trim().orEmpty()
@@ -87,6 +99,7 @@ object AiText {
                 confident = currency in Currency.supported,
                 direction = dir,
                 fee = o["fee"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0 && it < amount },
+                refund = refund,
             ),
             isSubscription = o.bool("is_subscription") == true,
             domain = o.str("domain")?.trim()?.lowercase()?.removePrefix("https://")?.removePrefix("http://")?.removePrefix("www.")
@@ -103,13 +116,15 @@ object AiText {
     private fun numberIn(s: String): Double? = Regex("""\d[\d,]*(?:\.\d+)?""").find(s)?.value?.replace(",", "")?.toDoubleOrNull()
 
     val matchSystem = """
-        Two payment records may be the same payment: one from a phone notification, one from an email
-        that can arrive up to 3 days later. The email total can be higher because of a tip or a fee.
+        Two payment records may be the same payment, read from two different emails: for example a bank's card alert
+        ("UBR* PENDING.UBER.COM") and the shop's own receipt ("Uber"), or the same order's confirmation and its receipt.
+        They can arrive up to 3 days apart, and the receipt total can be higher because of a tip or a fee.
+        Two separate purchases at the same shop for the same price on different days are NOT the same payment.
         Reply with JSON only: {"same": bool, "reason": short string}.
     """.trimIndent()
 
     fun matchUser(a: String, amountA: Double, b: String, amountB: Double, hoursApart: Double) =
-        "Notification: $a, QAR %.2f\nEmail: $b, QAR %.2f\nHours apart: %.1f".format(amountA, amountB, hoursApart)
+        "First: $a, QAR %.2f\nSecond: $b, QAR %.2f\nHours apart: %.1f".format(amountA, amountB, hoursApart)
 
     fun readMatch(answer: String): Boolean? = obj(answer)?.bool("same")
 

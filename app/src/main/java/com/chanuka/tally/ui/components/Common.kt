@@ -302,6 +302,22 @@ fun money(v: Double): String = NumberFormat.getIntegerInstance(Locale.US).format
 fun shown(qar: Double): String = com.chanuka.tally.domain.Display.currency + " " + money(com.chanuka.tally.domain.Display.of(qar))
 
 /** A QAR amount in the shown currency, with cents when there are any. */
+/**
+ * A payment's amount with its sign: money out "-QAR 8.95", money in and refunds "+QAR 6,000.00".
+ * Cash taken out and transfers between your own accounts are moves, not spending, so they show an arrow instead.
+ */
+fun signedAmount(p: com.chanuka.tally.domain.Purchase): String = when {
+    p.isWithdrawal -> "⇄ " + shownExact(p.amount)
+    p.kind == com.chanuka.tally.domain.MoveKind.Out && p.transferId != null -> "⇄ " + shownExact(p.amount)
+    p.kind == com.chanuka.tally.domain.MoveKind.In && p.transferId != null -> "⇄ " + shownExact(p.amount)
+    p.kind == com.chanuka.tally.domain.MoveKind.In || p.amount < 0 -> "+" + shownExact(kotlin.math.abs(p.amount))
+    else -> "-" + shownExact(p.amount)
+}
+
+/** True for money coming in (salary, money received, a refund), shown in green. */
+fun isMoneyIn(p: com.chanuka.tally.domain.Purchase): Boolean =
+    !p.isWithdrawal && p.transferId == null && (p.kind == com.chanuka.tally.domain.MoveKind.In || p.amount < 0)
+
 fun shownExact(qar: Double): String = com.chanuka.tally.domain.Display.currency + " " + exact(com.chanuka.tally.domain.Display.of(qar))
 
 /** Exact amount for a single payment or balance: "258.67", or "65" when there are no cents. */
@@ -375,6 +391,7 @@ fun ListRow(
     leading: (@Composable () -> Unit)? = null,
     value: String? = null,
     valueSub: String? = null,
+    valueColor: Color? = null,
     chevron: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
@@ -393,7 +410,7 @@ fun ListRow(
         }
         if (value != null || valueSub != null) {
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 10.dp)) {
-                if (value != null) Text(value, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp).merge(Tabular), color = c.ink)
+                if (value != null) Text(value, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp).merge(Tabular), color = valueColor ?: c.ink)
                 if (valueSub != null) Text(valueSub, style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(top = 2.dp))
             }
         }

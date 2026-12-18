@@ -55,10 +55,11 @@ class MonthReport(
             places.forEach { p -> add(listOf(T(p.name), N(v(p.total)), N(p.visits.toDouble()))) }
         }
         val list = listOf(listOf("Date", "Shop", "Category", "Amount ($currency)", "Charged", "Currency", "Note").map(T)) +
-            payments.map { p -> listOf(T(p.date.toString()), T(p.merchant), T(p.category.label), N(v(p.amount)), N(p.originalAmount), T(p.currency), T(p.note ?: "")) }
+            // Money out is negative and refunds positive, so the column adds up to what left your accounts.
+            payments.map { p -> listOf(T(p.date.toString()), T(p.merchant), T(p.category.label), N(-v(p.amount)), N(-p.originalAmount), T(p.currency), T(p.note ?: "")) }
         val money = listOf(listOf("Date", "What", "Amount", "Currency", "Kind").map(T)) +
             (received + sent).sortedBy { it.date }.map { p ->
-                listOf(T(p.date.toString()), T(p.merchant), N(p.originalAmount), T(p.currency),
+                listOf(T(p.date.toString()), T(p.merchant), N(if (p.kind == com.chanuka.tally.domain.MoveKind.In) p.originalAmount else -p.originalAmount), T(p.currency),
                     T(when { p.transferId != null -> "Own transfer"; p.kind == com.chanuka.tally.domain.MoveKind.In -> "Received"; else -> "Sent" }))
             }
         return XlsxWriter.write(listOf(XlsxWriter.Sheet("Summary", summary), XlsxWriter.Sheet("Payments", list), XlsxWriter.Sheet("Money in and sent", money)))

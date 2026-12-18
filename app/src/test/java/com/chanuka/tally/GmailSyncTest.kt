@@ -36,7 +36,9 @@ class GmailSyncTest {
         val store = FakeStore()
         val r = GmailSync(FakeMail(emails), store, ZoneOffset.ofHours(3)).run(null)
         assertEquals(3, r.checked)
-        assertEquals(2, r.added)
+        // Uber's own email isn't counted: Uber payments come from the bank's card alert.
+        assertEquals(1, r.added)
+        assertEquals(null, store.saved["gmail:a"])
         val usd = store.saved.getValue("gmail:c")
         assertEquals("USD", usd.currency)
         assertEquals(36.4, usd.amountQar, 0.001)

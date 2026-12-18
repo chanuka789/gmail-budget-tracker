@@ -129,6 +129,52 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
+    /** The manual scan of older emails: how far it got, and what it found. */
+    data class ScanState(val running: Boolean, val done: Int, val total: Int, val added: Int = 0, val message: String? = null)
+
+    private val _scan = MutableStateFlow<ScanState?>(null)
+    val scan: StateFlow<ScanState?> = _scan.asStateFlow()
+
+    /**
+     * Reads Gmail between two dates. With a DeepSeek key, DeepSeek reads every receipt-like email;
+     * without one, the built-in readers do. Runs on its own, so the sheet can be closed.
+     */
+    fun scanRange(from: LocalDate, to: LocalDate) {
+        if (_scan.value?.running == true) return
+        _scan.value = ScanState(true, 0, 0)
+        scope.launch {
+            val access = when (val r = GoogleAuth.authorize(context)) {
+                is GoogleAuth.Result.Token -> r.accessToken
+                is GoogleAuth.Result.NeedsApproval -> { _scan.value = ScanState(false, 0, 0, message = "Connect Gmail first"); return@launch }
+                is GoogleAuth.Result.Failed -> { _scan.value = ScanState(false, 0, 0, message = r.message); return@launch }
+            }
+            try {
+                refreshRatesIfOld()
+                val rules = money.rules().associate { it.merchantKey to category(it.category) }
+                val store = PurchaseStore { items -> db.purchases().insertAll(items).count { it != -1L } }
+                val result = GmailSync(GmailClient(access), store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 300)
+                    .runRange(from, to, isKnown = { db.purchases().isKnown(it) }) { done, total -> _scan.value = ScanState(true, done, total) }
+                afterNewPurchases()
+                listeners.forEach { it(result.added) }
+                _scan.value = ScanState(
+                    false, result.checked, result.checked, result.added,
+                    result.aiProblem ?: when {
+                        result.checked == 0 -> "No payment emails in those dates"
+                        result.added == 0 -> "Checked ${result.checked} emails; nothing new to add"
+                        else -> "Added ${result.added} ${if (result.added == 1) "purchase" else "purchases"} from ${result.checked} emails"
+                    },
+                )
+                if (!isConnected()) prefsSp.edit().putBoolean(KEY_CONNECTED, true).apply()
+            } catch (_: AuthExpiredException) {
+                _scan.value = ScanState(false, 0, 0, message = "Sign in to Gmail again, then try once more")
+            } catch (e: Exception) {
+                _scan.value = ScanState(false, 0, 0, message = e.message ?: "Couldn't reach Gmail")
+            }
+        }
+    }
+
+    fun clearScan() { if (_scan.value?.running != true) _scan.value = null }
+
     /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
     suspend fun afterNewPurchases() {
         dedupe()

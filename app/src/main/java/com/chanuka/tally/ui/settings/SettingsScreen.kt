@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +97,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Connections", 1) {
                 Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
                 Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
+                Row(Icons.Outlined.ManageSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
             }
@@ -135,7 +137,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         }
         item {
             Text(
-                "Tally 0.1",
+                "Tally " + (runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -152,6 +154,7 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
         "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)
+        "scan" -> com.chanuka.tally.ui.sheets.ScanSheet(close)
         "listener" -> {
             val context = androidx.compose.ui.platform.LocalContext.current
             com.chanuka.tally.ui.components.TallyDialog(

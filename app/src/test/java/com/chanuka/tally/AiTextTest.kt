@@ -67,3 +67,23 @@ class AiTextTest {
         assertFalse(b.needsCheck)
     }
 }
+
+class RangeScanTest {
+    @Test fun rangeScanSkipsKnownEmailsAndLetsDeepSeekReadTheRest() = kotlinx.coroutines.test.runTest {
+        var asked = 0
+        val api = com.chanuka.tally.data.ai.ChatApi { _, _ -> asked++; """{"is_receipt":true,"merchant":"Uber","amount":30,"currency":"QAR","category":"Transport","domain":"uber.com"}""" }
+        val mail = object : com.chanuka.tally.data.gmail.MailSource {
+            var q = ""
+            override suspend fun search(query: String, max: Int): List<String> { q = query; return listOf("old", "new") }
+            override suspend fun fetch(id: String) = com.chanuka.tally.domain.parse.EmailIn(id, "Uber Receipts <noreply@uber.com>", "Your trip receipt", "Total QAR 23.50", 1_765_000_000_000)
+        }
+        val saved = mutableListOf<com.chanuka.tally.data.db.PurchaseEntity>()
+        val r = com.chanuka.tally.data.sync.GmailSync(mail, com.chanuka.tally.data.sync.PurchaseStore { saved += it; it.size },
+            java.time.ZoneId.of("Asia/Qatar"), com.chanuka.tally.data.ai.Assistant(api))
+            .runRange(java.time.LocalDate.of(2026, 9, 1), java.time.LocalDate.of(2026, 9, 30), isKnown = { it == "gmail:old" }) { _, _ -> }
+        org.junit.Assert.assertEquals(1, asked)
+        org.junit.Assert.assertEquals(1, r.added)
+        org.junit.Assert.assertEquals(30.0, saved.single().amount, 0.001)
+        org.junit.Assert.assertTrue(mail.q.startsWith("after:2026/09/01 before:2026/10/01"))
+    }
+}

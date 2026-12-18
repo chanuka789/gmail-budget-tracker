@@ -118,7 +118,7 @@ object ReceiptParsers {
             val text = email.subject + "\n" + email.text
             val amountAt = findAmount(email.text) ?: findAmount(email.subject)
             val (amount, cur) = amountAt ?: return null
-            val currency = if (amountAt == null) defaultCurrency else cur
+            val currency = cur.ifBlank { defaultCurrency }
             val last4 = findCard(email.text)
             val withdrawal = atmWords.containsMatchIn(text) && !receivedWords.containsMatchIn(email.subject)
             val merchantAt = atMerchant.find(email.text)?.groupValues?.get(1)?.let(::tidy)

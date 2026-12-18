@@ -459,6 +459,8 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
     val (title, line) = when (g) {
         is GmailState.NotConnected -> "Not connected" to "Connect Gmail so Tally can find your receipts. It only reads; it never sends, deletes or changes mail."
         is GmailState.Checking -> "Checking now" to "Tally is reading your newest receipts."
+        is GmailState.Slowing -> "Still checking, a little slower" to "Gmail limits how fast apps can read. Tally is pausing ${g.seconds} seconds, then carrying on."
+        is GmailState.Paused -> "Paused for a few minutes" to "Gmail asked Tally to wait. Everything found so far is saved, and Tally tries again by itself in 5 minutes."
         is GmailState.NeedsSignIn -> "Sign-in needed" to "Google asked you to sign in again before Tally can read new receipts."
         is GmailState.Error -> "Couldn't check Gmail" to g.message
         is GmailState.Connected -> "Connected" to (g.lastSyncMillis?.let { "Last checked " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) + "." } ?: "Connected.")
@@ -477,8 +479,18 @@ private fun GmailSheet(tally: TallyState, onScan: () -> Unit, onDismiss: () -> U
                 SecondaryButton("Scan older emails", { onDismiss(); onScan() }, Modifier.weight(1f))
                 com.chanuka.tally.ui.components.PrimaryButton("Check now", { tally.checkNow(); onDismiss() }, Modifier.weight(1f))
             }
-            is GmailState.Checking -> com.chanuka.tally.ui.components.LoadingState("Checking your receipts")
-            is GmailState.Error -> com.chanuka.tally.ui.components.PrimaryButton("Try again", { tally.checkNow(); onDismiss() }, Modifier.fillMaxWidth())
+            is GmailState.Checking, is GmailState.Slowing -> com.chanuka.tally.ui.components.LoadingState("Checking your receipts")
+            is GmailState.Paused -> SecondaryButton("Close", onDismiss, Modifier.fillMaxWidth())
+            is GmailState.Error -> {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                when {
+                    g.fixUrl != null -> com.chanuka.tally.ui.components.PrimaryButton("Open Google Cloud", {
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(g.fixUrl))) }
+                    }, Modifier.fillMaxWidth())
+                    g.signInAgain -> com.chanuka.tally.ui.components.PrimaryButton("Sign in again", { tally.connectGmail(); onDismiss() }, Modifier.fillMaxWidth())
+                    else -> com.chanuka.tally.ui.components.PrimaryButton("Try again", { tally.checkNow(); onDismiss() }, Modifier.fillMaxWidth())
+                }
+            }
             else -> com.chanuka.tally.ui.components.PrimaryButton("Connect Gmail", { tally.connectGmail(); onDismiss() }, Modifier.fillMaxWidth())
         }
     }

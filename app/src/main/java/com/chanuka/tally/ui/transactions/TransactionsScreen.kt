@@ -1,6 +1,5 @@
 package com.chanuka.tally.ui.transactions
 
-import androidx.compose.animation.animateItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -163,7 +162,7 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
                 ) {
                     items.forEachIndexed { i, p ->
                         if (i > 0) ThinDivider()
-                        PurchaseRow(p, showDate = false) { open = p }
+                        PurchaseRow(p, showDate = false, onClick = { open = p })
                     }
                 }
             }

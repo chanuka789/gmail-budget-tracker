@@ -30,6 +30,9 @@ class FrameTimes {
     @After fun clean() { TallyDatabase.get(context).clearAllTables() }
 
     private fun seed() = runBlocking {
+        device.executeShellCommand("locksettings clear --old 1111")
+        device.executeShellCommand("input keyevent KEYCODE_WAKEUP")
+        device.executeShellCommand("wm dismiss-keyguard")
         com.chanuka.tally.data.TallyRepository.get(context).prefsStore.update { it.copy(lock = false) }
         val shops = listOf("Talabat" to "Food", "Monoprix" to "Groceries", "Uber" to "Transport", "Decathlon" to "Shopping", "Ooredoo" to "Bills", "Netflix" to "Subscriptions")
         val today = LocalDate.now()

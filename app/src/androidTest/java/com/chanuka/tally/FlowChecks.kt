@@ -34,6 +34,11 @@ class FlowChecks {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Before fun noLock() {
+        androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).apply {
+            executeShellCommand("locksettings clear --old 1111")
+            executeShellCommand("input keyevent KEYCODE_WAKEUP")
+            executeShellCommand("wm dismiss-keyguard")
+        }
         com.chanuka.tally.data.TallyRepository.get(context).prefsStore.update { it.copy(lock = false) }
     }
 

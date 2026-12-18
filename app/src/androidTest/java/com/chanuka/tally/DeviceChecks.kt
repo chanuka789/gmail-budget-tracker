@@ -29,6 +29,9 @@ class DeviceChecks {
     /** Waits until the phone really has no screen lock, so one test's PIN can't spill into the next. */
     private fun noPhoneLock() {
         shell("locksettings clear --old 1111")
+        // The emulator's own lock screen can stay up after a test PIN; wake and dismiss it.
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
         val until = System.currentTimeMillis() + 15_000
         while (MainActivity.canLock(context) && System.currentTimeMillis() < until) Thread.sleep(250)
     }
@@ -36,6 +39,8 @@ class DeviceChecks {
     @After fun clean() {
         setLock(false)
         shell("locksettings clear --old 1111")
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
     }
 
     @Test fun appHasInternetPermission() {

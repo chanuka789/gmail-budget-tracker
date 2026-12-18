@@ -162,7 +162,8 @@ fun TallyApp() {
         if (repo.isConnected()) repo.sync() else repo.refreshRatesIfOld()
     }
     // Sample data shows only before anything real exists, so the design can be seen on first open.
-    val sample = stored.isEmpty() && !repo.isConnected()
+    // Only your own data shows: sample data is for design previews, never the real app.
+    val sample = false
     val userAccounts = accounts.any { it.kind != com.chanuka.tally.domain.AccountKind.Cash || it.openingBalance != 0.0 }
     val tally = TallyState(
         // While "Same payment?" waits, the notification copy is left out so the payment counts once.

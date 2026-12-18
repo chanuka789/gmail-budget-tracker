@@ -155,6 +155,10 @@ interface PurchaseDao {
     @Query("SELECT COUNT(*) FROM purchases")
     suspend fun count(): Int
 
+    /** True when this email is already a purchase, or was joined into one. */
+    @Query("SELECT COUNT(*) > 0 FROM purchases WHERE sourceKey = :key OR linkedKeys LIKE '%' || :key || '%'")
+    suspend fun isKnown(key: String): Boolean
+
     @Query("DELETE FROM purchases")
     suspend fun clear()
 }

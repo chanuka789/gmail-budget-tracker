@@ -55,7 +55,7 @@ class DeepSeekApi(private val key: String, private val http: OkHttpClient = shar
 
     companion object {
         private const val URL = "https://api.deepseek.com/chat/completions"
-        private val shared = OkHttpClient.Builder().callTimeout(45, TimeUnit.SECONDS).build()
+        private val shared = com.chanuka.tally.data.net.Net.client(45)
     }
 }
 

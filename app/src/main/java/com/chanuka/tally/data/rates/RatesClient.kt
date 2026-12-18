@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  * Returns how many QAR one unit of each supported currency is worth.
  */
 object RatesClient {
-    private val http = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
+    private val http = com.chanuka.tally.data.net.Net.client(20)
     const val CREDIT = "Rates by Exchange Rate API"
     const val CREDIT_URL = "https://www.exchangerate-api.com"
 

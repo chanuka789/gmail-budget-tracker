@@ -143,7 +143,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     ) { Icon(Icons.Outlined.AccountBalance, "Accounts", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp)) }
                 }
             }
-            item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) } }
+            item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
             if (tally.unsure.isNotEmpty()) {
                 item {
                     TallyBanner(
@@ -297,6 +297,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
     when (sheet) {
         "add" -> com.chanuka.tally.ui.sheets.AddSpendSheet { sheet = null }
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet { sheet = null }
+        "scan" -> com.chanuka.tally.ui.sheets.ScanSheet { sheet = null }
     }
 }
 
@@ -339,11 +340,11 @@ private fun MonthlySummaryCard(month: YearMonth, modifier: Modifier = Modifier) 
 }
 
 @Composable
-private fun GmailBanner(tally: TallyState) {
+private fun GmailBanner(tally: TallyState, onScan: () -> Unit) {
     when (val g = tally.gmail) {
         is GmailState.NotConnected -> TallyBanner(
-            "Showing sample data",
-            "Connect Gmail to see your real receipts. Tally only reads them.",
+            "Connect your Gmail",
+            "Tally finds your receipts there. It can only read your emails, never send or change them.",
             BannerKind.Info, action = "Connect Gmail", onAction = tally.connectGmail,
         )
         is GmailState.Checking -> TallyBanner("Checking your receipts", "This can take a minute the first time.", BannerKind.Info)
@@ -353,10 +354,10 @@ private fun GmailBanner(tally: TallyState) {
             BannerKind.Error, action = "Sign in", onAction = tally.connectGmail,
         )
         is GmailState.Error -> TallyBanner("Couldn't check Gmail", g.message, BannerKind.Error, action = "Try again", onAction = tally.checkNow)
-        is GmailState.Connected -> if (tally.isSample) TallyBanner(
+        is GmailState.Connected -> if (tally.purchases.isEmpty()) TallyBanner(
             "No receipts found yet",
-            "Gmail is connected. Sample data shows until receipts are found.",
-            BannerKind.Success, action = "Check now", onAction = tally.checkNow,
+            "Gmail is connected. Scan older emails to bring in past months.",
+            BannerKind.Success, action = "Scan older emails", onAction = onScan,
         )
     }
 }

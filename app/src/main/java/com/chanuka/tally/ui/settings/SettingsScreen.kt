@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +61,6 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val tally = LocalTally.current
-    val later: () -> Unit = { scope.launch { snackbar.showSnackbar("This setting arrives in a later step") } }
 
     val p = tally.prefs
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
@@ -96,6 +96,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Connections", 1) {
                 Row(Icons.Outlined.Mail, "Gmail", gmailText(tally.gmail), onClick = tally.checkNow)
                 Row(Icons.Outlined.Key, "DeepSeek key", aiText, onClick = { sheet = "key" })
+                Row(Icons.Outlined.ManageSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
             }
@@ -122,20 +123,43 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         }
         item {
             Group("Security & backup", 5) {
-                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v -> set { it.copy(lock = v) } }
+                Row(Icons.Outlined.Fingerprint, "Fingerprint lock", "Fingerprint, face or phone PIN", checked = p.lock) { v ->
+                    if (!v) set { it.copy(lock = false) }
+                    else if (!com.chanuka.tally.MainActivity.canLock(context)) scope.launch {
+                        snackbar.showSnackbar("Set up a fingerprint or screen lock in your phone's settings first")
+                    }
+                    else (context as? androidx.fragment.app.FragmentActivity)?.let { act ->
+                        androidx.biometric.BiometricPrompt(act, androidx.core.content.ContextCompat.getMainExecutor(act),
+                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                                    set { it.copy(lock = true) }
+                                    scope.launch { snackbar.showSnackbar("Lock is on. Tally asks each time you open it") }
+                                }
+                            }).authenticate(com.chanuka.tally.MainActivity.promptInfo())
+                    }
+                }
                 Row(Icons.Outlined.Backup, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
                 Row(Icons.Outlined.TableChart, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
             }
         }
         item {
-            Group("Look", 6) {
-                Row(Icons.Outlined.Palette, "Design preview", "Every message, pop-up and state", onClick = onDesignPreview)
-                Row(Icons.Outlined.Widgets, "Widgets", "Long-press your home screen, then Widgets, then Tally", onClick = {})
+            Group("Home screen", 6) {
+                Row(Icons.Outlined.Widgets, "Add a widget", "This month's total on your home screen", onClick = {
+                    val mgr = android.appwidget.AppWidgetManager.getInstance(context)
+                    val asked = mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(
+                        android.content.ComponentName(context, com.chanuka.tally.widget.MediumWidgetReceiver::class.java), null, null,
+                    )
+                    if (!asked) scope.launch { snackbar.showSnackbar("Long-press your home screen, tap Widgets, then pick Tally") }
+                })
+                // The design preview is only for checking the design in test builds, never in the real app.
+                if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    Row(Icons.Outlined.Palette, "Design preview", "Test builds only", onClick = onDesignPreview)
+                }
             }
         }
         item {
             Text(
-                "Tally 0.1",
+                "Tally " + (runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -152,6 +176,7 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
         "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)
+        "scan" -> com.chanuka.tally.ui.sheets.ScanSheet(close)
         "listener" -> {
             val context = androidx.compose.ui.platform.LocalContext.current
             com.chanuka.tally.ui.components.TallyDialog(

@@ -23,6 +23,7 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("TALLY_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("TALLY_VERSION_NAME") ?: "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -113,6 +114,10 @@ dependencies {
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.roborazzi.junit.rule)
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
     testImplementation(libs.kotlinx.coroutines.test)
 }
 

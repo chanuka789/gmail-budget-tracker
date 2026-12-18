@@ -44,8 +44,23 @@ class FlowChecks {
 
     @After fun clean() { TallyDatabase.get(context).clearAllTables() }
 
-    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) =
-        rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) {
+        try { rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
+    }
+    /** What the screen shows, so a failed wait says where it got stuck. */
+    private fun screenText(): String = runCatching {
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
+            val out = mutableListOf<String>()
+            fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.forEach { out += it.text }
+                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.forEach { out += "[$it]" }
+                n.children.forEach { walk(it) }
+            }
+            walk(root); out
+        }.distinct().take(80).joinToString(" | ")
+    }.getOrDefault("?")
+
 
     private fun waitGone(m: SemanticsMatcher, ms: Long = 15_000) =
         rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }

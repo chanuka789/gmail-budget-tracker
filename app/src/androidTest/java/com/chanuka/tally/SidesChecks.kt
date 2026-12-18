@@ -75,8 +75,23 @@ class SidesChecks {
         isWithdrawal = false, needsCheck = needsCheck, company = company, kind = kind,
     )
 
-    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) =
-        rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) {
+        try { rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
+    }
+    /** What the screen shows, so a failed wait says where it got stuck. */
+    private fun screenText(): String = runCatching {
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
+            val out = mutableListOf<String>()
+            fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.forEach { out += it.text }
+                n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.forEach { out += "[$it]" }
+                n.children.forEach { walk(it) }
+            }
+            walk(root); out
+        }.distinct().take(80).joinToString(" | ")
+    }.getOrDefault("?")
+
     private fun gone(m: SemanticsMatcher, ms: Long = 15_000) =
         rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
     private fun tap(m: SemanticsMatcher) {
@@ -90,8 +105,8 @@ class SidesChecks {
         rule.waitForIdle()
     }
     private fun scrollTo(m: SemanticsMatcher) {
-        waitFor(hasScrollAction())
-        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(m)
+        waitFor(androidx.compose.ui.test.hasScrollToIndexAction())
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onFirst().performScrollToNode(m)
         rule.waitForIdle()
     }
 
@@ -122,7 +137,8 @@ class SidesChecks {
 
     @Test fun homeTabAlwaysGoesHome() {
         tab("Home")
-        waitFor(hasText("Latest payments"), 20_000)
+        waitFor(hasText("Total spent"), 20_000)
+        scrollTo(hasText("Latest payments"))
         tap(hasText("See all"))
         waitFor(hasText("Activity"))
         tab("Subs")

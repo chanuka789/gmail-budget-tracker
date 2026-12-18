@@ -39,6 +39,7 @@ fun DuplicatesScreen(onBack: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(refresh, tally.allPurchases) { pairs = tally.repo?.possibleDuplicates() ?: tally.duplicates }
     val joined = tally.setAside.filter { it.reason == "merged" }
+    val aiSays by (tally.repo?.aiSays ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap())).collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 17.dp, end = 17.dp, top = 23.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             ScreenTitle("Duplicates", eyebrow = "Find duplicates", modifier = Modifier.enterOnce(0),
@@ -59,8 +60,9 @@ fun DuplicatesScreen(onBack: () -> Unit) {
             }
             else -> {
                 item { SectionHeader("To check", trailing = "${list.size}") }
-                items(list, key = { it.key }) { pr ->
-                    PairCard(pr,
+                // The pairs DeepSeek thinks are one payment come first.
+                items(list.sortedBy { if (aiSays[it.key] == true) 0 else if (aiSays[it.key] == false) 2 else 1 }, key = { it.key }) { pr ->
+                    PairCard(pr, aiSays[pr.key],
                         onMerge = {
                             scope.launch {
                                 tally.repo?.merge(pr.keep, pr.drop, "You said they're the same payment")
@@ -106,13 +108,17 @@ fun DuplicatesScreen(onBack: () -> Unit) {
 
 /** Two payments side by side, with what makes them look like one, and Merge or Keep both. */
 @Composable
-private fun PairCard(pr: Duplicates.Pair, onMerge: () -> Unit, onKeep: () -> Unit) {
+private fun PairCard(pr: Duplicates.Pair, ai: Boolean?, onMerge: () -> Unit, onKeep: () -> Unit) {
     val c = LocalTallyColors.current
     TallyCard(padding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Lucide.Copy, null, tint = c.accent, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(pr.why, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+            if (ai != null) Text(
+                if (ai) "Tally's AI thinks these are one payment" else "Tally's AI thinks these are two payments",
+                style = MaterialTheme.typography.bodyMedium, color = if (ai) c.accent else c.soft,
+            )
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

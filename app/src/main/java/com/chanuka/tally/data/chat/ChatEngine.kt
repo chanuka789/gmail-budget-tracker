@@ -222,6 +222,9 @@ class ChatEngine(
             - For "can I afford" questions, call can_i_afford and answer yes, no or tight with the one reason that decides it.
             - The user can move payments between personal and company (move_to_company), add notes (set_note), create, rename and remove categories, move a merchant to a category, and add bills to be reminded about.
             - Salary and other money received, and transfers between the user's own accounts (like CBQ to Nations Trust), are in get_money_in. They are never spending.
+            - When you list single payments, write money out with a minus, like -QAR 8.95, and money in or a refund with a plus, like +QAR 6,000.00. Transfers between the user's own accounts and cash from an ATM are moves, not spending: call them a transfer.
+            - Refunds are money back for an earlier payment: they lower that category's spending.
+            - Tally learns from the user's edits (renaming a shop, its category, side, account, note or a split) and does the same next time.
             - If something can't be done in Tally, say so plainly.
             Categories: ${com.chanuka.tally.domain.Category.entries.joinToString(", ") { it.label }}.
         """.trimIndent()

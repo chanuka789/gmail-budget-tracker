@@ -92,6 +92,8 @@ data class Purchase(
     val fromAddress: String? = null,
     /** The balance the bank's email gave after this payment, to check Tally's own. */
     val balanceAfter: Double? = null,
+    /** Why Tally wants you to look at this payment. */
+    val checkReason: String? = null,
 ) {
     val book: Book get() = if (company) Book.Company else Book.Personal
 }

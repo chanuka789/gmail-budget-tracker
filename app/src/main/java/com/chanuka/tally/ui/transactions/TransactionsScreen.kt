@@ -265,16 +265,28 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             if (p.isWithdrawal) Pill("Cash withdrawal", c.accent)
             else Pill(p.category.label, p.category.inkColor(), background = p.category.tileColor())
             Spacer(Modifier.height(6.dp))
-            AmountText(p.amount, size = 46.sp, cents = true)
+            val moneyIn = com.chanuka.tally.ui.components.isMoneyIn(p)
+            Text(
+                when {
+                    p.isWithdrawal -> "Cash moved to your Cash wallet"
+                    p.transferId != null -> "Transfer between your accounts"
+                    p.amount < 0 -> "+ Refund, money back"
+                    moneyIn -> "+ Money in"
+                    else -> "− Money out"
+                },
+                style = MaterialTheme.typography.labelLarge, color = if (moneyIn) c.goodInk else c.soft,
+            )
+            AmountText(kotlin.math.abs(p.amount), size = 46.sp, cents = true, color = if (moneyIn) c.goodInk else c.ink)
             if (p.currency != com.chanuka.tally.domain.Display.currency) {
                 Text("Charged as ${p.currency} ${"%,.2f".format(p.originalAmount)}", style = MaterialTheme.typography.bodyMedium, color = c.soft)
             }
             Text("${p.date.format(fullDate)} · ${p.time}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
         }
+        ChangedByTally(p) { onDismiss() }
         if (p.needsCheck) {
             Spacer(Modifier.height(16.dp))
             TallyBanner(
-                "Please check this one", "Tally read this email but wasn't sure about the shop or the amount.",
+                "Please check this one", (p.checkReason?.let { "$it. " } ?: "") + "Tally read this email but wasn't sure about the shop or the amount.",
                 BannerKind.Warning, action = "Looks right",
                 onAction = { scope.launch { tally.repo?.markChecked(p) }; onDismiss() },
             )
@@ -329,6 +341,20 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
                 }
             }
         }
+        if (p.kind == com.chanuka.tally.domain.MoveKind.Spend && !p.isWithdrawal) {
+            Spacer(Modifier.height(12.dp))
+            TallyCard(padding = 16.dp, onClick = { next = "splitparts" }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.Split, null, tint = c.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Split this payment", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                        Text("Into parts with their own category and side", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+                    }
+                    Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
         if (p.gmailId != null) {
             Spacer(Modifier.height(12.dp))
             SecondaryButton("See the email", { next = "email" }, Modifier.fillMaxWidth())
@@ -343,6 +369,7 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
     when (next) {
         "category" -> com.chanuka.tally.ui.sheets.ChangeCategorySheet(p) { next = null; onDismiss() }
         "split" -> com.chanuka.tally.ui.sheets.SplitCashSheet(p) { next = null; onDismiss() }
+        "splitparts" -> SplitSheet(p) { split -> next = null; if (split) onDismiss() }
         "side" -> MoveSideSheet(p) { moved -> next = null; if (moved) onDismiss() }
         "delete" -> DeleteSheet(p) { deleted -> next = null; if (deleted) onDismiss() }
         "account" -> AccountPickerSheet(p) { next = null }

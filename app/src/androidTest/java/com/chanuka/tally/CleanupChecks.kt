@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.chanuka.tally.data.TallyRepository
+import com.chanuka.tally.data.toDomain
 import com.chanuka.tally.data.db.AccountEntity
 import com.chanuka.tally.data.db.PurchaseEntity
 import com.chanuka.tally.data.db.TallyDatabase
@@ -260,5 +261,91 @@ class CleanupChecks {
             rule.onAllNodes(hasText("Food") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true), useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    // ---- Split, learning, refunds and cash ----
+
+    private suspend fun one(key: String) = db.purchases().all().first { it.sourceKey == "gmail:$key" }.toDomain()
+
+    @Test fun splitIntoPartsWithSidesAndUndo(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(row("l1", "LuLu Hypermarket", 300.0, "LuLu", "Your LuLu receipt")))
+        val p = one("l1")
+        repo.splitInto(p, listOf(
+            Triple(com.chanuka.tally.domain.Category.Groceries, 210.0, false),
+            Triple(com.chanuka.tally.domain.Category.Shopping, 90.0, true),
+        ))
+        val parts = rows()
+        assertEquals(2, parts.size)
+        assertEquals(300.0, parts.sumOf { it.amount }, 0.001)
+        assertTrue(parts.any { it.company && it.amount == 90.0 })
+        // The split is kept as a lesson for LuLu, and Undo puts the payment back as one.
+        assertTrue(db.purchases().lessons().any { it.split != null })
+        val snap = db.purchases().snapshotOf(p.id, "split")!!
+        repo.restore(snap.id)
+        val back = rows()
+        assertEquals(1, back.size)
+        assertEquals(300.0, back[0].amount, 0.001)
+    }
+
+    @Test fun anEditIsLearnedAndUsedOnTheNextPayment(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(row("k1", "KEO CANTEEN DOHA", 18.0, "CBQ", "Card alert", day = today.minusDays(3))))
+        val p = one("k1")
+        repo.updatePurchase(p, "Office canteen", 18.0, "QAR", com.chanuka.tally.domain.Category.Food, p.date)
+        repo.moveToBook(one("k1"), company = true)
+        repo.insertNew(listOf(row("k2", "KEO CANTEEN DOHA", 22.0, "CBQ", "Card alert")))
+        val next = one("k2")
+        assertEquals("Office canteen", next.merchant)
+        assertEquals(com.chanuka.tally.domain.Category.Food, next.category)
+        assertTrue(next.company)
+        // Undo puts the new payment back as it was found.
+        val snap = db.purchases().snapshotOf(next.id, "learned")!!
+        repo.restore(snap.id)
+        assertEquals("KEO CANTEEN DOHA", one("k2").merchant)
+        // The lesson can be forgotten in Settings.
+        repo.forgetLesson(db.purchases().lessons().first().key)
+    }
+
+    @Test fun aLearnedSplitOnAVeryDifferentBillIsAskedAbout(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(row("m1", "Carrefour", 200.0, "Carrefour", "Receipt")))
+        repo.splitInto(one("m1"), listOf(
+            Triple(com.chanuka.tally.domain.Category.Groceries, 150.0, false), Triple(com.chanuka.tally.domain.Category.Shopping, 50.0, false),
+        ))
+        repo.insertNew(listOf(row("m2", "Carrefour", 210.0, "Carrefour", "Receipt"), row("m3", "Carrefour", 900.0, "Carrefour", "Receipt", minute = 900)))
+        // Close to the taught bill: split the same way.
+        assertEquals(2, rows().count { it.sourceKey == "gmail:m2" || it.sourceKey.startsWith("split:${one("m2").id}:") })
+        // Far from it: left whole, for you to check.
+        val far = one("m3")
+        assertTrue(far.needsCheck)
+        assertEquals(900.0, far.originalAmount, 0.001)
+    }
+
+    @Test fun aRefundGoesBackToItsPayment(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(
+            row("t1", "Uber", 8.95, "Uber Receipts", "Your trip", day = today.minusDays(2)).copy(category = "Transport"),
+            row("t2", "Uber", -8.95, "Uber Receipts", "Your refund from Uber"),
+        ))
+        repo.afterNewPurchases()
+        val refund = one("t2")
+        assertEquals(com.chanuka.tally.domain.Category.Transport, refund.category)
+        assertTrue(refund.note!!.contains("Refund for"))
+        // Spending on Transport is now zero.
+        val transport = com.chanuka.tally.domain.Moves.spending(rows().map { it.toDomain() }, Book.Personal)
+            .filter { it.category == com.chanuka.tally.domain.Category.Transport }.sumOf { it.amount }
+        assertEquals(0.0, transport, 0.001)
+        tab("Activity")
+        waitFor(hasText("+QAR 8.95"))
+        waitFor(hasText("-QAR 8.95"))
+    }
+
+    @Test fun cashFromCityExchangeIsNotSpending(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(row("c1", "City Exchange Najma", 2050.0, "CBQ", "Commercialbank SMS Service", card = "4821")))
+        repo.afterNewPurchases()
+        val cash = one("c1")
+        assertTrue(cash.isWithdrawal)
+        assertTrue(com.chanuka.tally.domain.Moves.spending(rows().map { it.toDomain() }, Book.Personal).none { !it.isWithdrawal })
+        // Undo keeps it as a payment, and Tally doesn't change it again.
+        repo.restore(db.purchases().snapshotOf(cash.id, "cash")!!.id)
+        repo.afterNewPurchases()
+        assertTrue(!one("c1").isWithdrawal)
     }
 }

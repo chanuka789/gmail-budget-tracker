@@ -563,9 +563,16 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
     val c = LocalTallyColors.current
     com.chanuka.tally.ui.components.ListRow(
         title = p.merchant,
-        subtitle = (if (p.isWithdrawal) "Cash withdrawal" else p.category.label) + if (showDate) " · ${p.date.format(dayFormat)}" else "",
+        subtitle = when {
+            p.isWithdrawal -> "Cash to your Cash wallet"
+            p.transferId != null -> "Transfer between your accounts"
+            p.amount < 0 -> "Refund · ${p.category.label}"
+            p.kind == com.chanuka.tally.domain.MoveKind.In -> "Money in"
+            else -> p.category.label
+        } + if (showDate) " · ${p.date.format(dayFormat)}" else "",
         leading = { MerchantLogo(p.merchant, p.category, domain = p.domain) },
-        value = (if (p.isWithdrawal) "→ " else "") + shownExact(p.amount),
+        value = com.chanuka.tally.ui.components.signedAmount(p),
+        valueColor = if (com.chanuka.tally.ui.components.isMoneyIn(p)) c.goodInk else null,
         trailing = if (p.needsCheck) ({ Box(Modifier.size(8.dp).background(Color(0xFFD9A443), RoundedCornerShape(50))) }) else null,
         onClick = onClick,
         modifier = modifier,

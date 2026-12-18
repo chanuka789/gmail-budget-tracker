@@ -97,7 +97,7 @@ object PdfReport {
             canvas().drawText(p.date.format(day), M, y + 11f, small)
             canvas().drawText(clip(p.merchant, 210f, text), M + 52f, y + 11f, text)
             canvas().drawText(clip(p.category.label, 100f, small), M + 275f, y + 11f, small)
-            y += 11f; right(r.money(p.amount), W - M, text); y += 5f
+            y += 11f; right((if (p.amount < 0) "+" else "−") + r.money(kotlin.math.abs(p.amount)), W - M, text); y += 5f
             p.note?.let { n -> need(14f); canvas().drawText(clip("Note: $n", 420f, small), M + 52f, y + 9f, small); y += 12f }
         }
         if (r.received.isNotEmpty() || r.sent.isNotEmpty()) {

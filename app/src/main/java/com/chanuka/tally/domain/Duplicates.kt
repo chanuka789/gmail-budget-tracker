@@ -63,8 +63,8 @@ object Duplicates {
 
     private data class Edge(val a: Purchase, val b: Purchase, val level: Level, val minutes: Long, val why: String, val lifecycle: Boolean)
 
-    private fun eligible(p: Purchase) = p.kind == MoveKind.Spend && !p.isWithdrawal && Source.Manual !in p.sources.takeIf { it.size == 1 }.orEmpty() &&
-        p.merchant != "Transfer charge"
+    private fun eligible(p: Purchase) = p.kind == MoveKind.Spend && !p.isWithdrawal && p.amount > 0 && Source.Manual !in p.sources.takeIf { it.size == 1 }.orEmpty() &&
+        p.merchant != "Transfer charge" && p.note?.contains("Part of a split payment") != true
 
     private fun at(p: Purchase) = p.date.atTime(p.time)
 
@@ -72,7 +72,7 @@ object Duplicates {
     fun bankOf(p: Purchase): String? = bankName(p.sender) ?: bankName(p.fromAddress.orEmpty())
 
     fun bankName(s: String): String? = when {
-        Regex("(?i)\\bcbq\\b|cbq\\.(qa|com)|commercial bank of qatar").containsMatchIn(s) -> "CBQ"
+        Regex("(?i)\\bcbq\\b|cbq\\.(qa|com)|commercial bank of qatar|commercialbank sms").containsMatchIn(s) -> "CBQ"
         Regex("(?i)nations ?trust|nationstrust\\.com|ntb\\.lk|\\bNTB\\b").containsMatchIn(s) -> "Nations Trust"
         Regex("(?i)combank|commercial bank").containsMatchIn(s) -> "Commercial Bank"
         else -> null

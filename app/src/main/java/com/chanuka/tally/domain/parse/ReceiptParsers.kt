@@ -28,6 +28,8 @@ data class ParsedReceipt(
     val fee: Double? = null,
     /** The account's available balance the bank's email gave after this payment. */
     val balance: Double? = null,
+    /** Money back from a shop for an earlier payment. Saved as a negative payment, so its category's total goes down. */
+    val refund: Boolean = false,
 )
 
 /** Which way the money went. Only [Spent] counts as spending. */
@@ -45,8 +47,26 @@ interface ReceiptReader {
  */
 object ReceiptParsers {
     // A number always starts with a digit, so "Customer, QAR 500" isn't read as the number ",".
-    private val amountBefore = Regex("""(?i)\b(QAR|QR\.?|USD|US\$|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)""")
-    private val amountAfter = Regex("""(?i)(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR)\b""")
+    /** Any currency Tally knows, written as its code (QAR, USD, CAD, GBP…) or the usual short forms. */
+    private val codes = "(?-i:" + (Currency.known - setOf("QAR", "USD", "LKR", "AED")).sorted().joinToString("|") + ")"
+    private val amountBefore = Regex("""(?i)\b(QAR|QR\.?|USD|US\$|AED|LKR|Rs\.?|$codes)\s?(\d[\d,]*(?:\.\d{1,2})?)""")
+    private val amountAfter = Regex("""(?i)(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR|$codes)\b""")
+
+    /** CBQ's card alert: "Debit Card **4616 was used for CAD 1.50 at Patreon* Membership at 03:18 04-Nov-26". */
+    private val usedFor = Regex("""(?i)\bwas used for\s+([A-Z]{3}|QR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)\s+at\s+(.+?)\s+at\s+\d{1,2}:\d{2}""")
+
+    /**
+     * Only the newest message of an email: Gmail can quote earlier alerts below it ("On … wrote:", "> …"),
+     * and their amounts are other payments.
+     */
+    fun newest(text: String): String {
+        val marks = listOf(
+            Regex("""(?m)^\s*>"""), Regex("""(?im)^\s*On .{4,120}wrote:\s*$"""), Regex("""(?i)-{2,}\s*Original Message\s*-{2,}"""),
+            Regex("""(?im)^\s*From:\s.*\n\s*(?:Sent|Date):"""),
+        )
+        val cut = marks.mapNotNull { it.find(text)?.range?.first }.filter { it > 0 }.minOrNull() ?: return text
+        return text.substring(0, cut)
+    }
     private val card = Regex("""(?i)(?:ending(?:\s+with|\s+in)?|card\s+no\.?|x{2,}|\*{2,}|•{2,})\s*(\d{4})\b""")
     private val atMerchant = Regex("""(?i)\bat\s+([A-Za-z0-9][A-Za-z0-9 &'.*\-/]{1,40}?)(?=\s+on\b|\s+for\b|\s*[.,;]|\s*\n|$)""")
     private val totalLine = Regex("""(?im)^\s*(?:total|amount charged|grand total|you paid|total paid)\b[^\n\d]{0,20}?(.+)$""")
@@ -109,11 +129,13 @@ object ReceiptParsers {
     private val sentWords = Regex("""(?i)(\bfunds? transfer\b|\btransfer(?:red)? (?:of|to|from)\b|\b(?:outward|international) (?:remittance|transfer)\b|\bremittance\b|\bsent to\b|\bbeneficiary\b|\bwire transfer\b|\btelegraphic transfer\b)""")
     private val spentWords = Regex("""(?i)(\bwas used\b|\bpurchase\b|\bPOS\b|\bpoint of sale\b|\bcard transaction\b|\be-?commerce\b|\bdebited\b|\bpayment (?:to|at)\b|\bspent\b|\bbill payment\b|\bpaid\b)""")
     private val atmWords = Regex("""(?i)\b(atm|cash withdrawal|withdrawn)\b""")
+    /** Places where a card alert means cash taken out, not a purchase: "City Exchange Najma" is an ATM. */
+    val cashPlaces = Regex("""(?i)\b(atm|city exchange|cash withdrawal|cash advance)\b""")
     private val feeLine = Regex("""(?i)\b(?:charges?|fees?|commission)\b[^\d\n]{0,20}?(?:(QAR|QR|USD|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR))""")
     private val salaryWord = Regex("""(?i)\bsalary\b|\bpayroll\b|\bWPS\b""")
 
     /** "Available balance: QAR 12,480.50", "Avl Bal QAR 12,480.50", "Current balance is LKR 640,000.00". */
-    private val balanceLine = Regex("""(?i)\b(?:available|avail\.?|avl\.?|current|ledger|closing|account)\s+bal(?:ance)?\.?\s*(?:is|:|-)?\s*(?:QAR|QR|USD|LKR|Rs\.?|AED)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
+    private val balanceLine = Regex("""(?i)\b(?:(?:available|avail\.?|avl\.?|current|ledger|closing|account|updated|new|remaining|your)\s+)?bal(?:ance)?\b\.?\s*(?:is|:|-)?\s*(?:QAR|QR|USD|LKR|Rs\.?|AED)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
 
     /** The account's balance an email gives, if any. */
     fun findBalance(text: String): Double? = balanceLine.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
@@ -129,11 +151,22 @@ object ReceiptParsers {
      */
     private fun bank(bankName: String, defaultCurrency: String, vararg domains: String) = object : ReceiptReader {
         override fun canRead(email: EmailIn) = from(email, *domains)
-        override fun read(email: EmailIn): ParsedReceipt? = readBank(email)?.let { r -> r.copy(balance = findBalance(email.text)) }
+        override fun read(email: EmailIn): ParsedReceipt? = readBank(email)?.let { r -> r.copy(balance = findBalance(newest(email.text))) }
 
         private fun readBank(email: EmailIn): ParsedReceipt? {
+            // CBQ's card alert names the amount and its own currency right after "was used for": that is the payment.
+            usedFor.find(newest(email.text))?.let { m ->
+                val cur = Currency.normalize(m.groupValues[1])
+                val amount = m.groupValues[2].replace(",", "").toDoubleOrNull()
+                if (cur != null && amount != null && amount > 0) {
+                    val text = newest(email.text)
+                    val atm = atmWords.containsMatchIn(text) || cashPlaces.containsMatchIn(m.groupValues[3])
+                    return if (atm) ParsedReceipt("ATM withdrawal", amount, cur, Category.Other, findCard(text), isWithdrawal = true)
+                    else ParsedReceipt(tidy(m.groupValues[3]), amount, cur, Category.Other, findCard(text), confident = true)
+                }
+            }
             // The balance line is taken out first, so its amount is never read as the payment.
-            val body = balanceLine.replace(email.text, " ")
+            val body = balanceLine.replace(newest(email.text), " ")
             val text = email.subject + "\n" + body
             val amountAt = findAmount(body) ?: findAmount(email.subject)
             val (amount, cur) = amountAt ?: return null
@@ -213,7 +246,29 @@ object ReceiptParsers {
      * Reads one email. Known senders use their reader; anything else that looks
      * like a receipt is read loosely and marked not confident, for DeepSeek or you to check.
      */
-    fun parse(email: EmailIn): ParsedReceipt? {
+    private val refundWords = Regex("""(?i)\b(refund(?:ed)?|reversal|reversed|credited back|money back|has been returned to your (?:card|account))\b""")
+    private val notRefund = Regex("""(?i)\b(refund policy|request a refund|no refunds?|non-refundable|eligible for a refund|how to (?:get|request) a refund|refund request (?:received|submitted)|we(?:'re| are) reviewing)\b""")
+
+    /**
+     * Money back for an earlier payment: "A refund of QAR 12.00 from Uber has been credited to your card",
+     * or a bank's reversal. The merchant is the shop the money came back from.
+     */
+    fun readRefund(email: EmailIn): ParsedReceipt? {
+        val words = email.subject + "\n" + email.text
+        if (!refundWords.containsMatchIn(words) || notRefund.containsMatchIn(words)) return null
+        val body = balanceLine.replace(email.text, " ")
+        val (amount, cur) = findAmount(body) ?: findAmount(email.subject) ?: return null
+        if (amount <= 0) return null
+        val from = Regex("""(?i)\bfrom\s+([A-Z][\w&' .*-]{1,40}?)(?:\s+(?:has|have|was|is|on|to|for)\b|[.,\n])""").find(body)?.groupValues?.get(1)?.trim()
+        val bank = Regex("""(?i)cbq|combank|nationstrust|ntb\.lk|commercialbank""").containsMatchIn(email.from)
+        val merchant = from?.takeIf { it.isNotBlank() && !it.equals("CBQ", true) } ?: if (bank) "Refund" else senderName(email.from)
+        return ParsedReceipt(merchant, amount, cur, Category.Other, findCard(body), confident = !bank || from != null, refund = true, balance = findBalance(email.text))
+    }
+
+    fun parse(original: EmailIn): ParsedReceipt? {
+        // Only the newest message counts: alerts quoted below it are other payments, already read on their own.
+        val email = original.copy(text = newest(original.text))
+        readRefund(email)?.let { return it }
         if (notSpending(email)) return null
         readers.firstOrNull { it.canRead(email) }?.let { return it.read(email) }
         val words = email.subject + "\n" + email.text

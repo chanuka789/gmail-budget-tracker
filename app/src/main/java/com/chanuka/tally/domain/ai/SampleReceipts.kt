@@ -19,6 +19,8 @@ object SampleReceipts {
         val withdrawal: Boolean = false,
         val domain: String? = null,
         val cardLast4: String? = null,
+        /** Money back for an earlier payment: saved as a refund, not as spending. */
+        val refund: Boolean = false,
     )
 
     data class Sample(val title: String, val email: EmailIn, val expect: Expect)
@@ -94,10 +96,10 @@ object SampleReceipts {
             Total     LKR 2,350.00
         """), Expect(true, 2350.00, "LKR", setOf(Category.Food), listOf("pickme", "perera"), domain = "pickme.lk")),
 
-        Sample("A refund (not spending)", mail("s10", "Talabat <no-reply@talabat.com>", "Your refund is on its way", """
+        Sample("A refund (money back)", mail("s10", "Talabat <no-reply@talabat.com>", "Your refund is on its way", """
             We've refunded QAR 22.00 to your Visa ending 4821 for order #QA-47710.
             It can take 5-7 working days to show.
-        """), Expect(false)),
+        """), Expect(false, amount = 22.0, refund = true)),
 
         Sample("A promotion (not spending)", mail("s11", "Snoonu <hello@snoonu.com>", "50% off your next 3 orders!", """
             This weekend only: 50% off your next 3 orders, up to QAR 30 per order.
@@ -122,6 +124,12 @@ object SampleReceipts {
     /** What differs between DeepSeek's reading and the right one; empty when it read the email correctly. */
     fun differences(s: Sample, got: AiText.AiReceipt?): List<String> {
         val e = s.expect
+        if (e.refund) return when {
+            got == null -> listOf("didn't see the refund")
+            !got.receipt.refund -> listOf("counted the refund as spending")
+            kotlin.math.abs(got.receipt.amount - e.amount) > 0.005 -> listOf("refund ${got.receipt.amount}, should be ${e.amount}")
+            else -> emptyList()
+        }
         if (!e.isReceipt) return if (got == null) emptyList() else listOf("counted it as spending (${got.receipt.currency} ${got.receipt.amount})")
         if (got == null) return listOf("didn't count it as spending")
         val r = got.receipt

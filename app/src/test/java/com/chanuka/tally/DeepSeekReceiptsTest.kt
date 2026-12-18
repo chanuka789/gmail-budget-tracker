@@ -50,7 +50,7 @@ class DeepSeekReceiptsTest {
         "s7" to """{"is_receipt": true, "merchant": "CBQ ATM West Bay", "amount": 500, "currency": "QAR", "category": "Other", "is_subscription": false, "is_atm_withdrawal": true, "card_last4": "0193", "domain": ""}""",
         "s8" to """{"is_receipt": true, "merchant": "Amazon", "amount": 129.00, "currency": "AED", "category": "Shopping", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "4821", "domain": "amazon.ae"}""",
         "s9" to """{"is_receipt": true, "merchant": "PickMe Food", "amount": 2350.00, "currency": "LKR", "category": "Food", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "", "domain": "pickme.lk"}""",
-        "s10" to """{"is_receipt": false, "merchant": "Talabat", "amount": 22.0, "currency": "QAR", "category": "Food", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "4821", "domain": "talabat.com"}""",
+        "s10" to """{"is_receipt": false, "direction": "refund", "merchant": "Talabat", "amount": 22.0, "currency": "QAR", "category": "Food", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "4821", "domain": "talabat.com"}""",
         "s11" to """{"is_receipt": false, "merchant": "Snoonu", "amount": 0, "currency": "QAR", "category": "Food", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "", "domain": "snoonu.com"}""",
         "s12" to """{"is_receipt": false, "merchant": "Lulu Hypermarket", "amount": 120, "currency": "QAR", "category": "Groceries", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "", "domain": ""}""",
         "s13" to """{"is_receipt": false, "merchant": "CBQ", "amount": 3200, "currency": "QAR", "category": "Other", "is_subscription": false, "is_atm_withdrawal": false, "card_last4": "", "domain": "cbq.qa"}""",
@@ -99,8 +99,11 @@ class DeepSeekReceiptsTest {
         val r = sync.runRange(LocalDate.now().minusYears(1), LocalDate.now(), isKnown = { false }, progress = { _, _ -> })
 
         val receipts = SampleReceipts.all.filter { it.expect.isReceipt }
+        val refunds = SampleReceipts.all.filter { it.expect.refund }
         assertEquals(null, r.aiProblem)
-        assertEquals(receipts.map { "gmail:${it.email.id}" }.toSet(), saved.map { it.sourceKey }.toSet())
+        assertEquals((receipts + refunds).map { "gmail:${it.email.id}" }.toSet(), saved.map { it.sourceKey }.toSet())
+        // A refund is money back: saved as a negative payment, so its category's total goes down.
+        for (s in refunds) assertEquals(s.title, -s.expect.amount, saved.first { it.sourceKey == "gmail:${s.email.id}" }.amount, 0.001)
         for (s in receipts) {
             val e = saved.first { it.sourceKey == "gmail:${s.email.id}" }
             assertEquals(s.title, s.expect.amount, e.amount, 0.001)
@@ -123,8 +126,10 @@ class DeepSeekReceiptsTest {
         GmailSync(mailOf(SampleReceipts.all.map { it.email }), { saved += it; it.size }, zone).runRange(
             LocalDate.now().minusYears(1), LocalDate.now(), isKnown = { false }, progress = { _, _ -> },
         )
-        val notSpending = SampleReceipts.all.filter { !it.expect.isReceipt }.map { "gmail:${it.email.id}" }.toSet()
-        val wrong = saved.filter { it.sourceKey in notSpending && !it.needsCheck }
+        val notSpending = SampleReceipts.all.filter { !it.expect.isReceipt && !it.expect.refund }.map { "gmail:${it.email.id}" }.toSet()
+        val wrong = saved.filter { it.sourceKey in notSpending && !it.needsCheck } +
+            // A refund is never saved as money spent.
+            saved.filter { s -> SampleReceipts.all.any { it.expect.refund && "gmail:${it.email.id}" == s.sourceKey } && s.amount > 0 }
         assertEquals("saved as spending: ${wrong.map { it.summary }}", emptyList<PurchaseEntity>(), wrong)
     }
 
@@ -159,5 +164,21 @@ class DeepSeekReceiptsTest {
         println("DeepSeek live check: ${SampleReceipts.all.size - wrong.size} of ${SampleReceipts.all.size} right")
         wrong.forEach { println("  $it") }
         assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test fun emailsDeepSeekCouldNotReadWaitForTheNextCheck(): Unit = runBlocking {
+        val saved = mutableListOf<com.chanuka.tally.data.db.PurchaseEntity>()
+        val offline = ChatApi { _, _ -> throw java.io.IOException("No connection") }
+        val emails = SampleReceipts.all.map { it.email }
+        val r = GmailSync(mailOf(emails), { saved += it; it.size }, zone, Assistant(offline)).run(null)
+        assertTrue("nothing is added unchecked", saved.isEmpty())
+        assertTrue("the emails are kept to read again", r.retry.isNotEmpty())
+        // Next time, with DeepSeek back, the same emails are read and saved.
+        val again = GmailSync(object : MailSource {
+            override suspend fun search(query: String, max: Int) = emptyList<String>()
+            override suspend fun fetch(id: String) = emails.first { it.id == id }
+        }, { saved += it; it.size }, zone, Assistant(fakeDeepSeek)).run(null, retry = r.retry)
+        assertTrue(again.added > 0)
+        assertTrue(again.retry.isEmpty())
     }
 }

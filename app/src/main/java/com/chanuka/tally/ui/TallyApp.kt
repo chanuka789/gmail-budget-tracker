@@ -139,6 +139,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val accounts by repo.accounts.collectAsState(initial = emptyList())
     val setAside by repo.setAside.collectAsState(initial = emptyList())
     val blocks by repo.blocks.collectAsState(initial = emptyList())
+    val lessons by repo.lessons.collectAsState(initial = emptyList())
     val deposits by repo.deposits.collectAsState(initial = emptyList())
     val incomes by repo.incomes.collectAsState(initial = emptyList())
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
@@ -188,7 +189,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks) {
+    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks, lessons) {
         val companySide = book == com.chanuka.tally.domain.Book.Company
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
@@ -210,6 +211,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             accountsAll = accounts,
             setAside = setAside,
             blocks = blocks,
+            lessons = lessons,
             subscriptions = subscriptions.filter { it.company == companySide },
             goal = if (companySide) null else goal,
             categories = categories,

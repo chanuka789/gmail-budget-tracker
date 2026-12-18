@@ -10,6 +10,8 @@ import com.chanuka.tally.domain.Category
 import com.chanuka.tally.domain.Currency
 import com.chanuka.tally.domain.merchantKey
 import com.chanuka.tally.domain.parse.ParsedReceipt
+import com.chanuka.tally.domain.parse.EmailIn
+import com.chanuka.tally.domain.ai.Verify
 import com.chanuka.tally.domain.parse.ReceiptParsers
 import java.time.Instant
 import java.time.LocalDate
@@ -22,7 +24,11 @@ fun interface PurchaseStore {
 }
 
 /** [checked] counts emails read this time; [alreadyRead] those skipped because Tally had read them before. */
-data class SyncResult(val checked: Int, val added: Int, val askedAi: Int = 0, val aiProblem: String? = null, val alreadyRead: Int = 0)
+data class SyncResult(
+    val checked: Int, val added: Int, val askedAi: Int = 0, val aiProblem: String? = null, val alreadyRead: Int = 0,
+    /** Emails DeepSeek couldn't read this time. They aren't saved yet; the next check reads them again. */
+    val retry: List<String> = emptyList(),
+)
 
 /**
  * Finds receipt emails, reads them, and saves new purchases.
@@ -37,7 +43,9 @@ class GmailSync(
     private val assistant: Assistant? = null,
     private val rules: Map<String, Category> = emptyMap(),
     private val rates: Map<String, Double> = emptyMap(),
-    private val maxAiCalls: Int = 60,
+    private val maxAiCalls: Int = 400,
+    /** What you taught Tally about an email's sender or shop, given to DeepSeek as context. */
+    private val learned: suspend (EmailIn) -> List<String> = { emptyList() },
     /** Turns a PDF into pictures of its first pages, for receipts that only come as a PDF. Null in tests without PDFs. */
     private val pdfPages: (suspend (ByteArray) -> List<ByteArray>)? = null,
 ) {
@@ -45,9 +53,10 @@ class GmailSync(
     suspend fun run(
         lastSyncMillis: Long?, max: Int = 500, isKnown: suspend (String) -> Boolean = { false },
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        retry: List<String> = emptyList(),
     ): SyncResult {
-        val ids = mail.search(query(lastSyncMillis), max)
-        return readAll(ids, forceAi = false, isKnown = isKnown, progress = progress)
+        val ids = (retry + mail.search(query(lastSyncMillis), max)).distinct()
+        return readAll(ids, isKnown = isKnown, progress = progress)
     }
 
     /**
@@ -59,15 +68,17 @@ class GmailSync(
         progress: (done: Int, total: Int) -> Unit, max: Int = 5000,
     ): SyncResult {
         val ids = mail.search(rangeQuery(from, to), max)
-        return readAll(ids, forceAi = true, isKnown = isKnown, progress = progress)
+        return readAll(ids, isKnown = isKnown, progress = progress)
     }
 
     private suspend fun readAll(
-        ids: List<String>, forceAi: Boolean, isKnown: suspend (String) -> Boolean,
+        ids: List<String>, isKnown: suspend (String) -> Boolean,
         progress: (Int, Int) -> Unit,
     ): SyncResult {
         var aiCalls = 0
         var aiProblem: String? = null
+        var aiDown = false
+        val retry = mutableListOf<String>()
         var added = 0
         val items = mutableListOf<PurchaseEntity>()
         // Emails read before are left out first, so a scan that stopped carries on where it was
@@ -80,33 +91,35 @@ class GmailSync(
             if (items.size >= 20) flush()
             progress(i, todo.size)
             val email = mail.fetch(id)
-            var r: ParsedReceipt? = ReceiptParsers.parse(email)
+            val rule: ParsedReceipt? = ReceiptParsers.parse(email)
+            var r: ParsedReceipt? = rule
             var domain: String? = null
-            val ask = assistant != null && aiProblem == null && aiCalls < maxAiCalls &&
-                // A bank alert names the shop but not its category, so DeepSeek sorts it too.
-                (forceAi || r == null || !r!!.confident || (r!!.category == Category.Other && !r!!.isWithdrawal)) &&
-                ReceiptParsers.looksLikeReceipt(email)
-            if (ask) {
+            var why: String? = null
+            val candidate = rule != null || ReceiptParsers.looksLikeReceipt(email)
+            // DeepSeek reads every email that may be a payment, and its answer is checked against the email and the fixed reader.
+            if (assistant != null && aiProblem == null && candidate) {
+                if (aiDown || aiCalls >= maxAiCalls) { retry += id; return@forEachIndexed }
                 aiCalls++
                 try {
-                    val v = assistant!!.read(email)
-                    val ai = v.receipt
-                    if (ai != null) { r = ai.receipt; domain = ai.domain }
-                    // DeepSeek says it isn't money spent (a refund, an offer, a code): it isn't counted.
-                    else if (v.notSpending) r = null
-                    // DeepSeek's answer couldn't be read: keep only what a fixed reader was sure about.
-                    else if (r?.confident != true) r = null
+                    val v = assistant.read(email, learned(email))
+                    val out = Verify.combine(rule, v.receipt, v.notSpending, email.text)
+                    r = out.receipt; why = out.reason
+                    if (v.receipt != null && out.receipt != null && !out.receipt.isWithdrawal) domain = v.receipt.domain
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
+                } catch (e: com.chanuka.tally.data.gmail.GmailSlowDownException) {
+                    throw e
                 } catch (_: BadKeyException) {
+                    // A key DeepSeek refuses: Tally's own reader carries on, and Settings says why.
                     aiProblem = "DeepSeek didn't accept your key"
-                } catch (e: Exception) {
-                    aiProblem = e.message ?: "DeepSeek couldn't be reached"
+                } catch (_: Exception) {
+                    // Offline or busy: this email and the rest wait for the next check, so nothing is added unchecked.
+                    aiDown = true; retry += id; return@forEachIndexed
                 }
             }
             // The receipt is only in an attached PDF (the email just says "your invoice is attached").
             val pdf = email.pdfs.firstOrNull { it.size in 1..8_000_000 }
-            if (r?.confident != true && pdf != null && pdfPages != null && assistant != null && aiProblem == null && aiCalls < maxAiCalls &&
+            if (r?.confident != true && pdf != null && pdfPages != null && assistant != null && aiProblem == null && !aiDown && aiCalls < maxAiCalls &&
                 (ReceiptParsers.looksLikeReceipt(email) || Regex("(?i)receipt|invoice|bill|order|payment").containsMatchIn(pdf.name))
             ) {
                 aiCalls++
@@ -114,7 +127,7 @@ class GmailSync(
                     val pages = pdfPages.invoke(mail.attachment(id, pdf.attachmentId))
                     val v = assistant.readPages(email, pages)
                     when {
-                        v?.receipt != null -> { r = v.receipt.receipt; domain = v.receipt.domain }
+                        v?.receipt != null -> { r = v.receipt.receipt; domain = v.receipt.domain; why = null }
                         v?.notSpending == true -> r = null
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -135,13 +148,15 @@ class GmailSync(
                 Direction.Spent -> "spend"
             }
             val category = if (kind == "spend") rules[merchantKey(found.merchant)] ?: found.category else Category.Other
+            if (found.refund) why = why ?: "Refund"
             val row = PurchaseEntity(
                 sourceKey = "gmail:$id",
                 merchant = found.merchant,
                 category = category.name,
-                amount = found.amount,
+                // A refund is saved as a negative payment: it brings its category's total down and adds to the account.
+                amount = if (found.refund) -found.amount else found.amount,
                 currency = found.currency,
-                amountQar = Currency.toQar(found.amount, found.currency, rates),
+                amountQar = Currency.toQar(if (found.refund) -found.amount else found.amount, found.currency, rates),
                 epochDay = at.toLocalDate().toEpochDay(),
                 minuteOfDay = at.hour * 60 + at.minute,
                 sources = "Email",
@@ -151,6 +166,7 @@ class GmailSync(
                 cardLast4 = found.cardLast4,
                 isWithdrawal = found.isWithdrawal,
                 needsCheck = !found.confident,
+                checkReason = why.takeIf { !found.confident },
                 domain = if (kind == "spend") domain ?: ReceiptParsers.merchantSite(email.from, found.merchant) else null,
                 kind = kind,
                 balanceAfter = found.balance,
@@ -166,7 +182,7 @@ class GmailSync(
         }
         flush()
         progress(todo.size, todo.size)
-        return SyncResult(todo.size, added, aiCalls, aiProblem, alreadyRead)
+        return SyncResult(todo.size - retry.size, added, aiCalls, aiProblem, alreadyRead, retry)
     }
 
     companion object {

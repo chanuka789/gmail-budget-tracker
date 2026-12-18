@@ -151,11 +151,16 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             Group("Smart features", 2) {
                 Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
                 Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
-                val removed = tally.setAside.count { it.reason != "merged" }
+                val removed = tally.setAside.count { it.reason == "deleted" }
                 Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Removed payments", when {
                     tally.blocks.isEmpty() && removed == 0 -> "Deleted payments and emails you never count"
                     else -> listOfNotNull("$removed removed".takeIf { removed > 0 }, "${tally.blocks.size} never counted".takeIf { tally.blocks.isNotEmpty() }).joinToString(" · ")
                 }, onClick = { sheet = "removed" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "What Tally learned", when (tally.lessons.size) {
+                    0 -> "Tally learns from your edits and uses them next time"
+                    1 -> "1 shop"
+                    else -> "${tally.lessons.size} shops"
+                }, onClick = { sheet = "lessons" })
             }
         }
         item {
@@ -241,7 +246,8 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
 @Composable
 private fun SettingsSheets(sheet: String?, close: () -> Unit) {
     when (sheet) {
-        "removed" -> RemovedSheet { sheet = null }
+        "removed" -> RemovedSheet(close)
+        "lessons" -> LessonsSheet(close)
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet(close)
         "disconnect" -> {
             val tally = LocalTally.current

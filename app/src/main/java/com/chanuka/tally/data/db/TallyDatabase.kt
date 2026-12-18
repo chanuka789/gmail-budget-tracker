@@ -58,6 +58,8 @@ data class PurchaseEntity(
     val fromAddress: String? = null,
     /** The available balance the bank's email gave after this payment. */
     val balanceAfter: Double? = null,
+    /** Why Tally wants you to look at this payment, in plain words. */
+    val checkReason: String? = null,
 )
 
 /**
@@ -94,6 +96,29 @@ data class EmailBlockEntity(
     /** A subject it came from, to show in Settings. */
     val example: String,
     val createdMillis: Long,
+)
+
+/**
+ * What Tally learned from one of your edits, for one shop or sender. Each field is used on new payments from there;
+ * a field left empty was never taught.
+ */
+@kotlinx.serialization.Serializable
+@Entity(tableName = "lessons")
+data class LessonEntity(
+    @PrimaryKey val key: String,
+    /** The shop's name as you first saw it, to show in Settings. */
+    val seenAs: String,
+    val merchant: String? = null,
+    val category: String? = null,
+    val company: Boolean? = null,
+    val accountId: Long? = null,
+    val note: String? = null,
+    /** A split as parts of the total: "Groceries|0.7|0;Shopping|0.3|0" (category, share, company). */
+    val split: String? = null,
+    /** The total the split was taught on; a new payment far from it is left for you to check instead. */
+    val splitTotal: Double? = null,
+    val updatedMillis: Long = 0,
+    val uses: Int = 0,
 )
 
 /** What the user taught Tally: this merchant always goes in this category. */
@@ -245,6 +270,13 @@ interface PurchaseDao {
     @Query("SELECT * FROM email_blocks") suspend fun blocks(): List<EmailBlockEntity>
     @Insert suspend fun addBlock(b: EmailBlockEntity): Long
     @Delete suspend fun removeBlock(b: EmailBlockEntity)
+    @Query("SELECT * FROM lessons ORDER BY updatedMillis DESC") fun observeLessons(): Flow<List<LessonEntity>>
+    @Query("SELECT * FROM lessons") suspend fun lessons(): List<LessonEntity>
+    @Query("SELECT * FROM lessons WHERE `key` = :key") suspend fun lesson(key: String): LessonEntity?
+    @Upsert suspend fun saveLesson(l: LessonEntity)
+    @Query("DELETE FROM lessons WHERE `key` = :key") suspend fun forgetLesson(key: String)
+    @Query("DELETE FROM purchases WHERE sourceKey LIKE :prefix || '%'") suspend fun deleteParts(prefix: String)
+    @Query("SELECT * FROM set_aside WHERE keptId = :id AND reason = :reason ORDER BY atMillis DESC LIMIT 1") suspend fun snapshotOf(id: Long, reason: String): SetAsideEntity?
 
     @Query("DELETE FROM purchases")
     suspend fun clear()
@@ -325,7 +357,7 @@ interface MoneyDao {
     entities = [
         PurchaseEntity::class, MerchantRuleEntity::class, BudgetEntity::class, AccountEntity::class,
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
-        BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class,
+        BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class, LessonEntity::class,
     ],
     version = 4,
     exportSchema = false,
@@ -370,11 +402,13 @@ abstract class TallyDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `purchases` ADD COLUMN `fromAddress` TEXT")
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `checkReason` TEXT")
                 db.execSQL("ALTER TABLE `purchases` ADD COLUMN `balanceAfter` REAL")
                 db.execSQL("ALTER TABLE `accounts` ADD COLUMN `primaryAccount` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `set_aside` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `reason` TEXT NOT NULL, `keptId` INTEGER, `sourceKey` TEXT NOT NULL, `json` TEXT NOT NULL, `atMillis` INTEGER NOT NULL, `why` TEXT NOT NULL, `ruleId` INTEGER)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_set_aside_sourceKey` ON `set_aside` (`sourceKey`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `email_blocks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sender` TEXT NOT NULL, `fromAddress` TEXT, `subjectShape` TEXT NOT NULL, `example` TEXT NOT NULL, `createdMillis` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `lessons` (`key` TEXT NOT NULL, `seenAs` TEXT NOT NULL, `merchant` TEXT, `category` TEXT, `company` INTEGER, `accountId` INTEGER, `note` TEXT, `split` TEXT, `splitTotal` REAL, `updatedMillis` INTEGER NOT NULL, `uses` INTEGER NOT NULL, PRIMARY KEY(`key`))")
             }
         }
 

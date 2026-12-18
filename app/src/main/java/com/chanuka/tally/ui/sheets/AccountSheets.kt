@@ -91,7 +91,7 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
             )
             if (hasMain && primary) Text(
                 "Your other main ${if (currency == "LKR") "LKR" else "QAR and USD"} account stops being the main one.",
-                style = MaterialTheme.typography.bodyMedium, color = LocalTallyColors.current.soft,
+                style = MaterialTheme.typography.bodyMedium, color = com.chanuka.tally.ui.theme.LocalTallyColors.current.soft,
             )
         }
         if (existing != null && existing.id > 0) {

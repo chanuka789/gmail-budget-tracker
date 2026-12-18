@@ -53,6 +53,8 @@ data class TallyState(
     val setAside: List<com.chanuka.tally.data.SetAside> = emptyList(),
     /** "Never count emails like this" rules. */
     val blocks: List<com.chanuka.tally.data.db.EmailBlockEntity> = emptyList(),
+    /** What Tally learned from your edits, newest first. */
+    val lessons: List<com.chanuka.tally.data.db.LessonEntity> = emptyList(),
 ) {
     val today: LocalDate get() = LocalDate.now()
     val unsure: List<Purchase> by lazy { if (isSample) emptyList() else purchases.filter { it.needsCheck } }

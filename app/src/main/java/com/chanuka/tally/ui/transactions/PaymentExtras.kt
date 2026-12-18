@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -170,7 +172,7 @@ internal fun MakeSubscriptionSheet(p: Purchase, onDone: () -> Unit) {
     val cycles = listOf("Monthly", "Yearly", "Weekly")
     var cycle by remember { mutableIntStateOf(0) }
     TallySheet(onDone, title = "Make it a subscription?", subtitle = "${p.merchant}, ${shown(p.amount)}. It moves to Subscriptions, with its renewal date, and later payments from ${p.merchant} count as this subscription.") {
-        FieldLabel("How often it renews")
+        com.chanuka.tally.ui.sheets.FieldLabel("How often it renews")
         Segmented(cycles, cycle, { cycle = it }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(18.dp))
         PrimaryButton("Add to Subscriptions", {
@@ -222,4 +224,105 @@ internal fun DeleteSheet(p: Purchase, onDone: (deleted: Boolean) -> Unit) {
         Text("Keep it", style = MaterialTheme.typography.titleSmall, color = c.soft, fontWeight = FontWeight.Medium,
             modifier = Modifier.align(Alignment.CenterHorizontally).pressable { onDone(false) }.padding(12.dp))
     }
+}
+
+/** One part of a split while you edit it. */
+private data class SplitDraft(val category: com.chanuka.tally.domain.Category, val amount: String, val company: Boolean)
+
+/**
+ * Splits a payment into parts, each with its own amount, category and side. The parts must add up to the payment.
+ * Tally learns the split for the shop's next payments; Undo on the payment puts it back as one.
+ */
+@Composable
+internal fun SplitSheet(p: Purchase, onDone: (split: Boolean) -> Unit) {
+    val c = LocalTallyColors.current
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val total = p.originalAmount
+    val money = { v: Double -> "${p.currency} ${"%,.2f".format(v)}" }
+    val parts = remember(p.id) {
+        mutableStateListOf(
+            SplitDraft(p.category, "%.2f".format(java.util.Locale.ROOT, total), p.company),
+            SplitDraft(if (p.category == com.chanuka.tally.domain.Category.Shopping) com.chanuka.tally.domain.Category.Groceries else com.chanuka.tally.domain.Category.Shopping, "", p.company),
+        )
+    }
+    val values = parts.map { com.chanuka.tally.ui.sheets.parseAmount(it.amount) ?: 0.0 }
+    val left = total - values.sum()
+    val ready = parts.count { (com.chanuka.tally.ui.sheets.parseAmount(it.amount) ?: 0.0) > 0 } >= 2 && kotlin.math.abs(left) < 0.005
+    val companyName = tally.company.shownName
+    var saving by remember { mutableStateOf(false) }
+    TallySheet({ onDone(false) }, title = "Split ${money(total)}", subtitle = "${p.merchant}, ${p.date.format(fullDate)}. Give each part its amount, category and side.") {
+        parts.forEachIndexed { i, d ->
+            if (i > 0) ThinDivider(Modifier.padding(vertical = 10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Part ${i + 1}", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink, modifier = Modifier.weight(1f))
+                if (parts.size > 2) LinkText("Remove", { parts.removeAt(i) })
+            }
+            Spacer(Modifier.height(6.dp))
+            com.chanuka.tally.ui.sheets.CategoryChoices(d.category) { parts[i] = d.copy(category = it) }
+            Spacer(Modifier.height(8.dp))
+            com.chanuka.tally.ui.sheets.TallyField(
+                d.amount, { v ->
+                    parts[i] = d.copy(amount = v)
+                    // With two parts, the other one takes what's left, so the split always adds up.
+                    if (parts.size == 2) {
+                        val other = 1 - i
+                        val rest = total - (com.chanuka.tally.ui.sheets.parseAmount(v) ?: 0.0)
+                        if (rest >= 0) parts[other] = parts[other].copy(amount = "%.2f".format(java.util.Locale.ROOT, rest))
+                    }
+                },
+                "Amount in ${p.currency}", number = true,
+                error = com.chanuka.tally.ui.sheets.amountError(d.amount, com.chanuka.tally.ui.sheets.parseAmount(d.amount)),
+            )
+            com.chanuka.tally.ui.sheets.SwitchLine(
+                if (d.company) "On $companyName" else "Personal", "Tap to move this part to ${if (d.company) "Personal" else companyName}", d.company,
+            ) { parts[i] = d.copy(company = it) }
+        }
+        Spacer(Modifier.height(8.dp))
+        SecondaryButton("Add another part", { parts.add(SplitDraft(com.chanuka.tally.domain.Category.Other, "%.2f".format(java.util.Locale.ROOT, left.coerceAtLeast(0.0)), p.company)) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when {
+                kotlin.math.abs(left) < 0.005 -> "The parts add up to ${money(total)}"
+                left > 0 -> "${money(left)} still to give a part"
+                else -> "The parts are ${money(-left)} more than the payment"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (kotlin.math.abs(left) < 0.005) c.soft else MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+        )
+        Spacer(Modifier.height(18.dp))
+        PrimaryButton(if (saving) "Splitting…" else "Split into ${parts.size} parts", {
+            saving = true
+            scope.launch {
+                val ok = runCatching {
+                    tally.repo?.splitInto(p, parts.map { Triple(it.category, com.chanuka.tally.ui.sheets.parseAmount(it.amount) ?: 0.0, it.company) })
+                }
+                saving = false
+                if (ok.isSuccess) { snackbar.showSnackbar("Split into ${parts.size} parts. Tally will split ${p.merchant} like this next time."); onDone(true) }
+                else snackbar.showSnackbar(ok.exceptionOrNull()?.message ?: "Couldn't split it")
+            }
+        }, Modifier.fillMaxWidth(), enabled = ready && !saving)
+    }
+}
+
+/** "Tally learned this from your edit" or "Tally fixed this", with Undo, when the payment was changed by Tally. */
+@Composable
+internal fun ChangedByTally(p: Purchase, onUndone: () -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val s = tally.setAside.firstOrNull { it.keptId == p.id && it.reason in setOf("learned", "corrected", "cash", "split") } ?: return
+    val (title, body) = when (s.reason) {
+        "learned" -> "Learned from your edit" to "Tally did this the way you changed ${s.purchase.merchant} before."
+        "corrected" -> "Tally fixed this amount" to "It was saved as ${s.purchase.currency} ${"%,.2f".format(s.purchase.originalAmount)}, which was the bank balance, not the payment."
+        "cash" -> "Moved to your Cash wallet" to "This was cash from an ATM, so it isn't spending. Spend the cash from your Cash wallet."
+        else -> "Split payment" to "This payment was ${s.purchase.currency} ${"%,.2f".format(s.purchase.originalAmount)} before you split it."
+    }
+    Spacer(Modifier.height(16.dp))
+    TallyBanner(title, body, BannerKind.Info, action = "Undo", onAction = {
+        scope.launch { tally.repo?.restore(s.id); snackbar.showSnackbar("Put back as it was") }
+        onUndone()
+    })
 }

@@ -152,6 +152,7 @@ class TallyRepository private constructor(private val context: Context) {
      */
     suspend fun moveToBook(p: Purchase, company: Boolean, always: Boolean = false): Unit = withContext(Dispatchers.Default) {
         db.purchases().setCompany(p.id, company)
+        teach(p.merchant) { it.copy(company = company) }
         if (always) {
             val key = merchantKey(p.merchant)
             val set = if (company) _company.value.alwaysCompany + key else _company.value.alwaysCompany - key
@@ -163,7 +164,9 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** A note on any payment, personal or company. Empty removes it. */
     suspend fun setNote(p: Purchase, note: String?): Unit = withContext(Dispatchers.Default) {
-        db.purchases().setNote(p.id, note?.trim()?.take(300)?.ifBlank { null })
+        val clean = note?.trim()?.take(300)?.ifBlank { null }
+        db.purchases().setNote(p.id, clean)
+        if (p.kind == com.chanuka.tally.domain.MoveKind.Spend && clean != null && clean != "Part of a split payment") teach(p.merchant) { it.copy(note = clean) }
     }
 
     /** Spending of one side, newest first. */
@@ -306,11 +309,15 @@ class TallyRepository private constructor(private val context: Context) {
                 onWait = { secs -> _gmail.value = GmailState.Slowing(secs, done, total, added) },
                 onResume = { _gmail.value = GmailState.Checking(done, total, added) },
             )
-            val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, pdfPages = pdfPages)
+            val waiting = prefsSp.getStringSet(KEY_AI_RETRY, emptySet()).orEmpty().toList()
+            val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, pdfPages = pdfPages, learned = { hintsFor(it) })
                 .run(lastSync(), isKnown = { db.purchases().isKnown(it) }, progress = { d, t ->
                     done = d; total = t
                     if (_gmail.value !is GmailState.Slowing) _gmail.value = GmailState.Checking(d, t, added)
-                })
+                }, retry = waiting)
+            // Emails DeepSeek couldn't read this time are read again on the next check, before anything is added from them.
+            prefsSp.edit().putStringSet(KEY_AI_RETRY, result.retry.take(2000).toSet()).apply()
+            fixBankAmountsOnce(client)
             val now = System.currentTimeMillis()
             prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
             rememberPace(pace, started, result.checked)
@@ -407,9 +414,10 @@ class TallyRepository private constructor(private val context: Context) {
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0)
                 })
                 var already = 0
-                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 1500, pdfPages = pdfPages)
+                val result = GmailSync(client, store, assistant = assistant(), rules = rules, rates = rates.value, maxAiCalls = 1500, pdfPages = pdfPages, learned = { hintsFor(it) })
                     .runRange(from, to, isKnown = { db.purchases().isKnown(it).also { k -> if (k) already++ } }, progress = { done, total -> _scan.value = ScanState(true, done, total, alreadyRead = already) })
-                prefsSp.edit().remove(KEY_SCAN_FROM).remove(KEY_SCAN_TO).apply()
+                prefsSp.edit().remove(KEY_SCAN_FROM).remove(KEY_SCAN_TO)
+                    .putStringSet(KEY_AI_RETRY, (prefsSp.getStringSet(KEY_AI_RETRY, emptySet()).orEmpty() + result.retry).take(2000).toSet()).apply()
                 afterNewPurchases()
                 listeners.forEach { it(result.added) }
                 _scan.value = ScanState(
@@ -441,8 +449,11 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
     suspend fun afterNewPurchases(): Unit = withContext(Dispatchers.Default) {
+        cashPlaces()
         reconcileMoves()
         dedupe()
+        linkRefunds()
+        judgeDuplicates()
         detectSubscriptions()
         if (prefs.value.monthlySummary) writeSummary(YearMonth.now().minusMonths(1), onlyIfMissing = true)
     }
@@ -653,6 +664,7 @@ class TallyRepository private constructor(private val context: Context) {
     suspend fun setCategory(p: Purchase, to: Category, rememberMerchant: Boolean) {
         val e = db.purchases().byId(p.id) ?: return
         db.purchases().update(e.copy(category = to.name, needsCheck = false))
+        teach(e.merchant) { it.copy(category = to.name) }
         if (rememberMerchant) {
             money.saveRule(MerchantRuleEntity(merchantKey(p.merchant), to.name, p.domain))
             db.purchases().recategorize(p.merchant, to.name)
@@ -660,8 +672,6 @@ class TallyRepository private constructor(private val context: Context) {
     }
 
     suspend fun markChecked(p: Purchase): Unit = withContext(Dispatchers.Default) { db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(needsCheck = false)) } }
-
-    suspend fun deletePurchase(p: Purchase): Unit = withContext(Dispatchers.Default) { db.purchases().byId(p.id)?.let { db.purchases().delete(it) } }
 
     /** Cash or any manual spend. Cash comes out of the cash wallet. */
     suspend fun addManual(
@@ -689,6 +699,11 @@ class TallyRepository private constructor(private val context: Context) {
             merchant = merchant, amount = amount, currency = currency, amountQar = Currency.toQar(amount, currency, rates.value),
             category = category.name, epochDay = date.toEpochDay(), needsCheck = false,
         ))
+        // The shop's new name and category are used on its next payments. Amounts and dates change every time, so they aren't.
+        if (e.kind == "spend") teach(e.merchant) { l ->
+            l.copy(merchant = merchant.trim().takeIf { it.isNotBlank() && it != e.merchant } ?: l.merchant,
+                category = category.name.takeIf { it != e.category } ?: l.category)
+        }
         afterNewPurchases()
     }
 
@@ -697,21 +712,38 @@ class TallyRepository private constructor(private val context: Context) {
      * shopping. The parts are in the payment's own currency and replace it. An ATM withdrawal is
      * split into cash spends instead.
      */
-    suspend fun splitPurchase(p: Purchase, parts: List<Pair<Category, Double>>): Unit = withContext(Dispatchers.Default) {
-        if (p.isWithdrawal) { splitWithdrawal(p, parts.map { (c, v) -> c to Currency.toQar(v, p.currency, rates.value) }); return@withContext }
+    suspend fun splitPurchase(p: Purchase, parts: List<Pair<Category, Double>>): Unit =
+        splitInto(p, parts.map { Triple(it.first, it.second, p.company) })
+
+    /**
+     * Splits one payment into parts, each with its own amount, category and side (personal or company). The parts must add up
+     * to the payment, in its own currency. The payment as it was is kept, so Undo puts it back, and Tally learns the split for
+     * the shop's next payments.
+     */
+    suspend fun splitInto(p: Purchase, parts: List<Triple<Category, Double, Boolean>>, learn: Boolean = true): Unit = withContext(Dispatchers.Default) {
+        if (p.isWithdrawal) { splitWithdrawal(p, parts.map { (c, v, _) -> c to Currency.toQar(v, p.currency, rates.value) }); return@withContext }
         val e = db.purchases().byId(p.id) ?: throw java.io.IOException("That payment isn't in Tally any more")
         val kept = parts.filter { it.second > 0 }
-        if (kept.isEmpty()) return@withContext
-        // The first part keeps the payment itself (and its email), so the next Gmail check doesn't add it again.
-        fun part(c: Category, amount: Double) = e.copy(
-            category = c.name, amount = amount, amountQar = Currency.toQar(amount, e.currency, rates.value), needsCheck = false,
-            note = listOfNotNull(e.note?.takeIf { it.isNotBlank() }, "Part of a split payment").joinToString(" · "),
-        )
-        db.purchases().update(part(kept[0].first, kept[0].second))
-        kept.drop(1).forEachIndexed { i, (c, amount) ->
-            db.purchases().insert(part(c, amount).copy(id = 0, sourceKey = "split:${e.id}:$i:${System.nanoTime()}", linkedKeys = null))
+        if (kept.size < 2) throw java.io.IOException("A split needs at least two parts")
+        if (kotlin.math.abs(kept.sumOf { it.second } - e.amount) > 0.011) throw java.io.IOException("The parts must add up to ${e.currency} ${"%,.2f".format(e.amount)}")
+        snapshot(e, "split", "You split it")
+        writeSplit(e, kept.map { Triple(it.first.name, it.second, it.third) })
+        if (learn && e.kind == "spend") teach(e.merchant) { l ->
+            l.copy(split = com.chanuka.tally.domain.Learning.encode(com.chanuka.tally.domain.Learning.shares(kept.map { Triple(it.first.name, it.second, it.third) })), splitTotal = e.amount)
         }
         afterNewPurchases()
+    }
+
+    /** The first part keeps the payment itself (and its email), so the next Gmail check doesn't add it again. */
+    private suspend fun writeSplit(e: PurchaseEntity, parts: List<Triple<String, Double, Boolean>>) {
+        fun part(c: String, amount: Double, company: Boolean) = e.copy(
+            category = c, amount = amount, amountQar = Currency.toQar(amount, e.currency, rates.value), needsCheck = false, company = company,
+            note = listOfNotNull(e.note?.takeIf { it.isNotBlank() && it != "Part of a split payment" }, "Part of a split payment").joinToString(" · "),
+        )
+        db.purchases().update(part(parts[0].first, parts[0].second, parts[0].third))
+        parts.drop(1).forEachIndexed { i, (c, amount, company) ->
+            db.purchases().insert(part(c, amount, company).copy(id = 0, sourceKey = "split:${e.id}:$i:${System.nanoTime()}", linkedKeys = null))
+        }
     }
 
     /** Splits an ATM withdrawal into what the cash was spent on. Each part becomes a cash spend. */
@@ -756,6 +788,17 @@ class TallyRepository private constructor(private val context: Context) {
     private val entityJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     /** Takes a payment out of your totals but keeps it, so it can come back and its email isn't read again. */
+    /** Keeps the payment as it is now, without removing it, so a change can be undone. Only the newest of each kind is kept. */
+    private suspend fun snapshot(e: PurchaseEntity, reason: String, why: String) {
+        db.purchases().snapshotOf(e.id, reason)?.let { db.purchases().unsetAside(it) }
+        db.purchases().setAside(
+            com.chanuka.tally.data.db.SetAsideEntity(
+                reason = reason, keptId = e.id, sourceKey = e.sourceKey, json = entityJson.encodeToString(PurchaseEntity.serializer(), e),
+                atMillis = System.currentTimeMillis(), why = why,
+            ),
+        )
+    }
+
     private suspend fun setAside(e: PurchaseEntity, reason: String, keptId: Long? = null, why: String = "", ruleId: Long? = null) {
         db.purchases().setAside(
             com.chanuka.tally.data.db.SetAsideEntity(
@@ -774,6 +817,18 @@ class TallyRepository private constructor(private val context: Context) {
     suspend fun restore(id: Long): Unit = withContext(Dispatchers.Default) {
         val s = db.purchases().setAsideById(id) ?: return@withContext
         val e = entityJson.decodeFromString(PurchaseEntity.serializer(), s.json)
+        if (s.reason in SNAPSHOTS) {
+            // A change Tally or you made (a split, a fix, something learned): the payment goes back to how it was.
+            db.purchases().deleteParts("split:${e.id}:")
+            db.purchases().byId(e.id)?.let { db.purchases().delete(it) }
+            db.purchases().unsetAside(s)
+            db.purchases().insert(e)
+            // You said it wasn't cash after all: Tally leaves it as you put it back.
+            if (s.reason == "cash") prefsSp.edit().putStringSet(KEY_CASH_KEEP, prefsSp.getStringSet(KEY_CASH_KEEP, emptySet()).orEmpty() + e.sourceKey).apply()
+            if (s.reason == "learned") db.purchases().byId(e.id)?.let { db.purchases().update(it.copy(needsCheck = true, checkReason = "You undid what Tally learned")) }
+            afterNewPurchases()
+            return@withContext
+        }
         if (s.reason == "merged") {
             // The payment that holds it now: the one it was joined into, or whatever that one was joined into later.
             val holder = db.purchases().all().firstOrNull { k -> k.linkedKeys.orEmpty().split(",").any { it == e.sourceKey } }
@@ -843,10 +898,128 @@ class TallyRepository private constructor(private val context: Context) {
     }
 
     /** Saves new rows from Gmail, leaving out emails a "Never count" rule covers. */
-    private suspend fun insertNew(items: List<PurchaseEntity>): Int {
+    internal suspend fun insertNew(items: List<PurchaseEntity>): Int {
         val rules = db.purchases().blocks()
         val keep = if (rules.isEmpty()) items else items.filterNot { e -> rules.any { matches(it, e.sender, e.fromAddress, e.summary) } }
-        return db.purchases().insertAll(keep).count { it != -1L }
+        val ids = db.purchases().insertAll(keep)
+        ids.forEachIndexed { i, id -> if (id != -1L) runCatching { useLessons(keep[i].copy(id = id)) } }
+        return ids.count { it != -1L }
+    }
+
+    // ---- Learning from your edits ----
+
+    val lessons: Flow<List<com.chanuka.tally.data.db.LessonEntity>> = db.purchases().observeLessons()
+
+    /** Keeps what you just taught Tally about a shop. */
+    private suspend fun teach(merchant: String, change: (com.chanuka.tally.data.db.LessonEntity) -> com.chanuka.tally.data.db.LessonEntity) {
+        val key = com.chanuka.tally.domain.Learning.keyOf(merchant)
+        if (key.isBlank()) return
+        val old = db.purchases().lesson(key) ?: com.chanuka.tally.data.db.LessonEntity(key = key, seenAs = merchant)
+        db.purchases().saveLesson(change(old).copy(updatedMillis = System.currentTimeMillis()))
+    }
+
+    suspend fun forgetLesson(key: String) { db.purchases().forgetLesson(key) }
+
+    /** The lessons for a shop: its own, and those for the name you renamed it to. */
+    private suspend fun lessonFor(merchant: String): com.chanuka.tally.data.db.LessonEntity? {
+        val first = db.purchases().lesson(com.chanuka.tally.domain.Learning.keyOf(merchant)) ?: return null
+        val renamed = first.merchant?.let { db.purchases().lesson(com.chanuka.tally.domain.Learning.keyOf(it)) }?.takeIf { it.key != first.key } ?: return first
+        return first.copy(
+            category = first.category ?: renamed.category, company = first.company ?: renamed.company,
+            accountId = first.accountId ?: renamed.accountId, note = first.note ?: renamed.note,
+            split = first.split ?: renamed.split, splitTotal = first.splitTotal ?: renamed.splitTotal,
+        )
+    }
+
+    /** Uses what Tally learned on a payment it just found. The payment as found is kept, so Undo puts it back. */
+    private suspend fun useLessons(e: PurchaseEntity) {
+        if (e.kind != "spend" || e.isWithdrawal || !e.sourceKey.startsWith("gmail:")) return
+        val l = lessonFor(e.merchant) ?: return
+        val parts = com.chanuka.tally.domain.Learning.decode(l.split)
+        val accountOk = l.accountId?.let { id -> money.accounts().any { it.id == id } } == true
+        val changed = e.copy(
+            merchant = l.merchant ?: e.merchant,
+            category = l.category?.takeIf { category(it) != Category.Other || it == Category.Other.name } ?: e.category,
+            company = l.company ?: e.company,
+            accountId = if (accountOk) l.accountId else e.accountId,
+            note = e.note ?: l.note,
+        )
+        val splitFits = parts.isNotEmpty() && com.chanuka.tally.domain.Learning.splitFits(l.splitTotal, e.amount)
+        if (changed == e && !splitFits && parts.isEmpty()) return
+        snapshot(e, "learned", "Learned from your edit")
+        if (parts.isNotEmpty() && !splitFits) {
+            // Far from the bill the split was taught on: Tally asks instead of guessing.
+            db.purchases().update(changed.copy(needsCheck = true, checkReason = "This is a different amount from the split you taught Tally"))
+        } else {
+            db.purchases().update(changed)
+            if (splitFits) {
+                val amounts = com.chanuka.tally.domain.Learning.amountsFor(e.amount, parts)
+                writeSplit(changed, parts.mapIndexed { i, pt -> Triple(pt.category, amounts[i], pt.company) })
+            }
+        }
+        db.purchases().saveLesson(l.copy(uses = l.uses + 1))
+    }
+
+    /** What you taught Tally about this email's shop, in words for DeepSeek. */
+    private suspend fun hintsFor(email: com.chanuka.tally.domain.parse.EmailIn): List<String> {
+        val name = com.chanuka.tally.domain.parse.ReceiptParsers.senderName(email.from)
+        val all = db.purchases().lessons()
+        val text = (email.subject + " " + email.text.take(600)).lowercase()
+        return all.filter { l -> l.key.isNotBlank() && (text.contains(l.key) || name.lowercase().contains(l.key)) }.take(5).map { l ->
+            listOfNotNull(
+                "\"${l.seenAs}\"",
+                l.merchant?.let { "is called $it" },
+                l.category?.let { "goes in ${category(it).label}" },
+                l.company?.let { if (it) "is a company payment" else "is personal" },
+            ).joinToString(" ")
+        }
+    }
+
+    // ---- One-time fixes for payments saved by older versions ----
+
+    /**
+     * CBQ's alerts were sometimes read wrongly before 1.5.0: the balance was taken as the payment ("Updated balance QAR 962.04"
+     * on a CAD 1.50 payment). Each saved CBQ alert is read again once; a payment that changes keeps its old version, so Undo
+     * puts it back.
+     */
+    private suspend fun fixBankAmountsOnce(client: com.chanuka.tally.data.gmail.MailSource) {
+        if (prefsSp.getBoolean(KEY_BANK_FIXED, false)) return
+        val rows = db.purchases().all().filter { e ->
+            e.sourceKey.startsWith("gmail:") && !e.sourceKey.endsWith(":fee") &&
+                com.chanuka.tally.domain.Duplicates.bankName("${e.sender} ${e.fromAddress.orEmpty()} ${e.summary}") == "CBQ"
+        }.take(800)
+        for (e in rows) {
+            val email = runCatching { client.fetch(e.sourceKey.removePrefix("gmail:")) }.getOrElse { ex ->
+                if (ex is kotlinx.coroutines.CancellationException || ex is com.chanuka.tally.data.gmail.GmailSlowDownException) throw ex
+                null
+            } ?: continue
+            val r = com.chanuka.tally.domain.parse.ReceiptParsers.parse(email) ?: continue
+            val wrongAmount = kotlin.math.abs(r.amount - e.amount) > 0.011 || r.currency != e.currency
+            val becameCash = r.isWithdrawal && !e.isWithdrawal
+            if (!wrongAmount && !becameCash && e.balanceAfter != null) continue
+            if (wrongAmount || becameCash) snapshot(e, "corrected", "Tally read the amount again")
+            db.purchases().update(e.copy(
+                amount = r.amount, currency = r.currency, amountQar = Currency.toQar(r.amount, r.currency, rates.value),
+                balanceAfter = r.balance, isWithdrawal = r.isWithdrawal || e.isWithdrawal,
+                merchant = if (becameCash) "ATM withdrawal" else e.merchant,
+                category = if (becameCash) Category.Other.name else e.category,
+            ))
+        }
+        prefsSp.edit().putBoolean(KEY_BANK_FIXED, true).apply()
+        afterNewPurchases()
+    }
+
+    /** Card payments at an ATM-like place (like "City Exchange Najma") are cash taken out, not spending. */
+    private suspend fun cashPlaces() {
+        val keep = prefsSp.getStringSet(KEY_CASH_KEEP, emptySet()).orEmpty()
+        db.purchases().all().filter { e ->
+            e.kind == "spend" && !e.isWithdrawal && e.amount > 0 && e.sources.contains("Email") && e.sourceKey !in keep &&
+                com.chanuka.tally.domain.parse.ReceiptParsers.cashPlaces.containsMatchIn(e.merchant)
+        }.forEach { e ->
+            snapshot(e, "cash", "It was cash from an ATM")
+            db.purchases().update(e.copy(isWithdrawal = true, category = Category.Other.name, merchant = "ATM withdrawal",
+                note = listOfNotNull(e.note, "At ${e.merchant}").joinToString(" · ")))
+        }
     }
 
     // ---- Accounts: chosen by hand, main accounts, and the bank's own balance ----
@@ -854,6 +1027,8 @@ class TallyRepository private constructor(private val context: Context) {
     /** Puts a payment on an account by hand, or on none ([com.chanuka.tally.domain.NO_ACCOUNT]); null lets Tally choose again. */
     suspend fun setAccount(p: Purchase, accountId: Long?): Unit = withContext(Dispatchers.Default) {
         db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(accountId = accountId)) }
+        if (accountId != null && accountId != com.chanuka.tally.domain.NO_ACCOUNT && p.kind == com.chanuka.tally.domain.MoveKind.Spend)
+            teach(p.merchant) { it.copy(accountId = accountId) }
     }
 
     /** Makes an account the main one for its money (LKR, or QAR and USD), on its side; the others stop being main. */
@@ -961,9 +1136,65 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Once after an update: joins copies already saved before Tally could catch them, so old months are right too. */
     suspend fun cleanUpOnce(): Unit = withContext(Dispatchers.Default) {
+        cashPlaces()
+        linkRefunds()
         if (prefsSp.getBoolean(KEY_CLEANED, false)) return@withContext
         dedupe()
         prefsSp.edit().putBoolean(KEY_CLEANED, true).apply()
+    }
+
+    /**
+     * Links each refund to the payment it gives money back for: the same shop, at least as much, up to 90 days before.
+     * The refund takes that payment's category, side and account, so the money goes back where it came from.
+     */
+    private suspend fun linkRefunds() {
+        val all = db.purchases().all()
+        val refunds = all.filter { it.kind == "spend" && it.amount < 0 && it.note?.contains("Refund for") != true }
+        if (refunds.isEmpty()) return
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM")
+        for (r in refunds) {
+            val back = -r.amount
+            val key = merchantKey(r.merchant)
+            val original = all.filter { o ->
+                o.kind == "spend" && o.amount > 0 && !o.isWithdrawal && o.currency == r.currency && o.amount + 0.011 >= back &&
+                    o.epochDay in (r.epochDay - 90)..r.epochDay &&
+                    (merchantKey(o.merchant) == key || (r.cardLast4 != null && o.cardLast4 == r.cardLast4 && kotlin.math.abs(o.amount - back) < 0.011))
+            }.maxByOrNull { o -> (if (kotlin.math.abs(o.amount - back) < 0.011) 1000 else 0) + o.epochDay - r.epochDay } ?: continue
+            db.purchases().update(r.copy(
+                merchant = if (r.merchant == "Refund") original.merchant else r.merchant,
+                category = original.category, company = original.company, accountId = r.accountId ?: original.accountId,
+                domain = r.domain ?: original.domain,
+                note = listOfNotNull(r.note, "Refund for the payment on ${java.time.LocalDate.ofEpochDay(original.epochDay).format(fmt)}").joinToString(" · "),
+            ))
+        }
+    }
+
+    private val _aiSays = MutableStateFlow(loadAiSays())
+    /** DeepSeek's view on pairs that may be one payment: true when it thinks they're the same. Tally still asks you. */
+    val aiSays: StateFlow<Map<String, Boolean>> = _aiSays.asStateFlow()
+
+    private fun loadAiSays(): Map<String, Boolean> = prefsSp.getStringSet(KEY_AI_SAYS, emptySet()).orEmpty()
+        .mapNotNull { e -> e.substringBeforeLast("=").takeIf { it.isNotBlank() }?.let { it to (e.substringAfterLast("=") == "1") } }.toMap()
+
+    /** Asks DeepSeek about each unsure pair once (at most 20 at a time), to say on the card which ones look like one payment. */
+    private suspend fun judgeDuplicates() {
+        if (!prefs.value.smartMatch) return
+        val ai = assistant() ?: return
+        val known = _aiSays.value
+        val pairs = com.chanuka.tally.domain.Duplicates.find(db.purchases().all().map { it.toDomain() }, _ignoredPairs.value)
+            .filter { it.level == com.chanuka.tally.domain.Duplicates.Level.Maybe && it.key !in known }.take(20)
+        if (pairs.isEmpty()) return
+        val now = known.toMutableMap()
+        for (pr in pairs) {
+            val a = pr.keep; val b = pr.drop
+            val hours = kotlin.math.abs(java.time.Duration.between(a.date.atTime(a.time), b.date.atTime(b.time)).toMinutes()) / 60.0
+            val same = runCatching {
+                ai.samePayment("${a.merchant} (${a.sender}: ${a.summary.take(80)})", a.amount, "${b.merchant} (${b.sender}: ${b.summary.take(80)})", b.amount, hours)
+            }.getOrNull() ?: break
+            now[pr.key] = same
+        }
+        _aiSays.value = now
+        prefsSp.edit().putStringSet(KEY_AI_SAYS, now.entries.takeLast(600).map { "${it.key}=${if (it.value) 1 else 0}" }.toSet()).apply()
     }
 
     /** Pairs that may be one purchase, for you to merge or keep both. */
@@ -1165,7 +1396,7 @@ class TallyRepository private constructor(private val context: Context) {
         val saved = money.subscriptions()
         val known = saved.map { merchantKey(it.name) }.toSet() + ignoredSubs()
         val rows = db.purchases().all().map { it.toDomain() }
-        val all = rows.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
+        val all = rows.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend && it.amount > 0 }
         // The newest website seen for each merchant, from DeepSeek or the sender, so subscriptions get real logos.
         val sites = all.sortedByDescending { it.date }.filter { it.domain != null }.groupBy { merchantKey(it.merchant) }.mapValues { it.value.first().domain }
         // Each side finds its own: a company tool paid every month is a company subscription.
@@ -1247,6 +1478,12 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_CATEGORIES = "custom_categories"
         private const val KEY_SCAN_TO = "scan_to"
         private const val KEY_GOAL_NAME = "goal_name"
+        private const val KEY_AI_RETRY = "ai_retry_ids"
+        private const val KEY_AI_SAYS = "ai_duplicate_views"
+        private const val KEY_BANK_FIXED = "bank_amounts_fixed_1_5"
+        private const val KEY_CASH_KEEP = "cash_places_kept"
+        /** Changes kept so they can be undone; the payment itself stays in Tally. */
+        val SNAPSHOTS = setOf("split", "learned", "corrected", "cash")
         private const val KEY_GOAL_TARGET = "goal_target"
         private const val KEY_GOAL_START = "goal_start"
         private const val KEY_GOAL_BY = "goal_by"

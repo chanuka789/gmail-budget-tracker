@@ -90,6 +90,8 @@ val Category.icon: ImageVector
         Category.Transport -> Lucide.CarFront
         Category.Subscriptions -> Lucide.Repeat2
         Category.Other -> Lucide.Ellipsis
+        // Your own categories share one icon; their colour tells them apart.
+        else -> Lucide.Tag
     }
 
 /** Tile colour for a category: the tone mixed 16% into white (or into the dark page at night). */

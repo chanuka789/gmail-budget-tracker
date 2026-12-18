@@ -80,7 +80,7 @@ class ChatChecks {
         private fun calls(c: Pair<String, String>) = """{"choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[{"index":0,"id":"call_${c.first}_${System.nanoTime()}","type":"function","function":{"name":"${c.first}","arguments":${q(c.second)}}}]},"finish_reason":"tool_calls"}]}"""
     }
 
-    @Before fun setUp() = runBlocking {
+    @Before fun setUp(): Unit = runBlocking {
         androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).apply {
             executeShellCommand("locksettings clear --old 1111")
             executeShellCommand("input keyevent KEYCODE_WAKEUP")
@@ -97,12 +97,14 @@ class ChatChecks {
             row("t2", "Talabat", "Food", 45.0, today),
             row("t3", "Talabat", "Food", 80.0, today.minusMonths(1)),
         ))
+        Unit
     }
 
     @After fun clean() {
         repo.chatApiForTests = null
         repo.chat.clear()
         repo.setGoal(null)
+        runBlocking { repo.customCategories.value.forEach { repo.removeCategory(it) } }
         TallyDatabase.get(context).clearAllTables()
     }
 
@@ -170,7 +172,7 @@ class ChatChecks {
         assertTrue(runBlocking { TallyDatabase.get(context).purchases().all().any { it.merchant == "Carrefour" } })
     }
 
-    @Test fun pdfReceiptsTurnIntoPictures() = runBlocking {
+    @Test fun pdfReceiptsTurnIntoPictures(): Unit = runBlocking {
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         page.canvas.drawText("HostCo invoice 1042 - TOTAL QAR 88.00", 40f, 80f, Paint().apply { textSize = 18f })
@@ -202,6 +204,37 @@ class ChatChecks {
         tap(hasText("Save goal"))
         scrollTo(hasText("of QAR 6,000", substring = true))
         waitFor(hasText("of QAR 6,000", substring = true))
+    }
+
+    @Test fun ownCategoriesCanBeAddedUsedAndRemoved() {
+        tab("Settings")
+        scrollTo(hasText("Categories"))
+        tap(hasText("Categories"))
+        tap(hasText("Add a category"))
+        rule.onAllNodes(hasContentDescription("Name")).onFirst().performTextInput("Gym")
+        tap(hasText("Add category"))
+        waitFor(hasText("Gym"))
+        assertTrue(repo.customCategories.value.any { it.label == "Gym" })
+        // The chat offers it to DeepSeek too.
+        assertTrue(com.chanuka.tally.data.chat.ChatTools(object : com.chanuka.tally.data.chat.ChatData {
+            override fun today() = LocalDate.now(); override val mainCurrency = "QAR"; override fun qarPer(currency: String) = 1.0
+            override suspend fun purchases() = emptyList<com.chanuka.tally.domain.Purchase>(); override suspend fun budgets() = emptyMap<com.chanuka.tally.domain.Category, Double>()
+            override suspend fun subscriptions() = emptyList<com.chanuka.tally.domain.Subscription>(); override suspend fun accounts() = emptyList<Pair<com.chanuka.tally.domain.Account, Double>>()
+            override suspend fun incomes() = emptyList<com.chanuka.tally.domain.Income>(); override suspend fun goal() = null
+            override suspend fun addPayment(merchant: String, amount: Double, currency: String, category: com.chanuka.tally.domain.Category, date: LocalDate, note: String?) {}
+            override suspend fun updatePayment(p: com.chanuka.tally.domain.Purchase, merchant: String, amount: Double, currency: String, category: com.chanuka.tally.domain.Category, date: LocalDate) {}
+            override suspend fun deletePayment(p: com.chanuka.tally.domain.Purchase) {}
+            override suspend fun splitPayment(p: com.chanuka.tally.domain.Purchase, parts: List<Pair<com.chanuka.tally.domain.Category, Double>>) {}
+            override suspend fun setBudget(category: com.chanuka.tally.domain.Category, limitQar: Double?) {}
+            override suspend fun setGoal(goal: com.chanuka.tally.domain.SavingsGoal?) {}
+            override suspend fun setMainCurrency(code: String) {}
+            override suspend fun checkEmail() = ""; override suspend fun scanOlder(from: LocalDate, to: LocalDate) = ""
+        }).definitions.toString().contains("\"Gym\""))
+        // Rename isn't needed here; remove it again, and its payments would move to Other.
+        tap(hasContentDescription("Edit Gym"))
+        tap(hasText("Remove category"))
+        tap(hasText("Remove"))
+        rule.waitUntil(10_000) { repo.customCategories.value.none { it.label == "Gym" } }
     }
 
     @Test fun amountsCanBeShownInAnotherCurrency() {

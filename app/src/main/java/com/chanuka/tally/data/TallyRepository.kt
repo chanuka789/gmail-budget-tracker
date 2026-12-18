@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.put
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -101,6 +102,66 @@ class TallyRepository private constructor(private val context: Context) {
     val incomes: Flow<List<Income>> = money.observeIncomes().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
     val subscriptions: Flow<List<Subscription>> = combine(money.observeSubscriptions(), rates) { l, r -> l.map { it.toDomain(r) } }.flowOn(Dispatchers.Default)
     fun summary(month: YearMonth): Flow<String?> = money.observeSummary(month.toString()).map { it?.text }
+
+    // Your own categories are loaded first, so every payment that uses one reads it back correctly.
+    private val _categories = MutableStateFlow(loadCategories())
+    /** Your own categories, after the eight built-in ones. */
+    val customCategories: StateFlow<List<Category>> = _categories.asStateFlow()
+
+    private fun loadCategories(): List<Category> {
+        val list = prefsSp.getString(KEY_CATEGORIES, null)?.let { raw ->
+            runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(raw).let { it as kotlinx.serialization.json.JsonArray }.map { e ->
+                    val o = e as kotlinx.serialization.json.JsonObject
+                    Triple(
+                        (o["name"] as kotlinx.serialization.json.JsonPrimitive).content,
+                        (o["label"] as kotlinx.serialization.json.JsonPrimitive).content,
+                        (o["color"] as kotlinx.serialization.json.JsonPrimitive).content.toLong(),
+                    )
+                }
+            }.getOrNull()
+        }.orEmpty()
+        Category.setCustom(list)
+        return Category.entries.filter { it.custom }
+    }
+
+    private fun saveCategories(list: List<Triple<String, String, Long>>) {
+        val raw = kotlinx.serialization.json.buildJsonArray {
+            list.forEach { (n, l, c) -> add(kotlinx.serialization.json.buildJsonObject { put("name", n); put("label", l); put("color", c.toString()) }) }
+        }.toString()
+        prefsSp.edit().putString(KEY_CATEGORIES, raw).apply()
+        Category.setCustom(list)
+        _categories.value = Category.entries.filter { it.custom }
+    }
+
+    /** Adds your own category. Returns null when a category already has that name. */
+    fun addCategory(label: String, argb: Long): Category? {
+        val l = label.trim().take(24)
+        if (l.isEmpty() || Category.find(l) != null) return null
+        val name = "c${System.currentTimeMillis()}"
+        saveCategories(_categories.value.map { Triple(it.name, it.label, it.argb) } + Triple(name, l, argb))
+        return Category.valueOf(name)
+    }
+
+    /** Renames or recolours one of your categories. Payments keep it. Returns false when the name is taken. */
+    fun editCategory(c: Category, label: String, argb: Long): Boolean {
+        val l = label.trim().take(24)
+        if (!c.custom || l.isEmpty()) return false
+        val clash = Category.find(l)
+        if (clash != null && clash != c) return false
+        saveCategories(_categories.value.map { if (it == c) Triple(it.name, l, argb) else Triple(it.name, it.label, it.argb) })
+        return true
+    }
+
+    /** Removes one of your categories. Its payments and subscriptions move to Other, and its budget goes. */
+    suspend fun removeCategory(c: Category) = withContext(Dispatchers.Default) {
+        if (!c.custom) return@withContext
+        db.purchases().moveCategory(c.name, Category.Other.name)
+        money.moveSubscriptions(c.name, Category.Other.name)
+        money.deleteBudget(c.name)
+        money.deleteRulesFor(c.name)
+        saveCategories(_categories.value.filter { it != c }.map { Triple(it.name, it.label, it.argb) })
+    }
 
     init {
         scope.launch { ensureCashWallet() }
@@ -769,6 +830,7 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_PAIRS = "kept_apart_pairs"
         private const val KEY_SENT = "sent_alerts"
         private const val KEY_SCAN_FROM = "scan_from"
+        private const val KEY_CATEGORIES = "custom_categories"
         private const val KEY_SCAN_TO = "scan_to"
         private const val KEY_GOAL_NAME = "goal_name"
         private const val KEY_GOAL_TARGET = "goal_target"

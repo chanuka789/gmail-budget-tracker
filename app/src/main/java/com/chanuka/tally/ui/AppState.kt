@@ -28,6 +28,8 @@ data class TallyState(
     val incomes: List<Income> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val goal: com.chanuka.tally.domain.SavingsGoal? = null,
+    /** Your own categories; read by screens so they redraw when one is added. */
+    val categories: List<Category> = emptyList(),
     val rates: Map<String, Double> = emptyMap(),
     /** A notification and an email that may be one payment, waiting for "Same payment?". */
     val duplicates: List<Pair<Purchase, Purchase>> = emptyList(),

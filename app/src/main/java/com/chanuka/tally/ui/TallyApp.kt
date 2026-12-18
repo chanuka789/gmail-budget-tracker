@@ -132,6 +132,7 @@ fun TallyApp() {
     val rates by repo.rates.collectAsState()
     val ignoredPairs by repo.ignoredPairs.collectAsState()
     val goal by repo.goal.collectAsState()
+    val categories by repo.customCategories.collectAsState()
     // Pairing notifications with emails looks at every purchase, so it runs off the main thread
     // and the screens keep their last result until the new one is ready.
     val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<Pair<com.chanuka.tally.domain.Purchase, com.chanuka.tally.domain.Purchase>>(), stored, ignoredPairs) {
@@ -176,7 +177,7 @@ fun TallyApp() {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates, goal) {
+    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates, goal, categories) {
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
             purchases = matched.first,
@@ -190,6 +191,7 @@ fun TallyApp() {
             incomes = incomes,
             subscriptions = subscriptions,
             goal = goal,
+            categories = categories,
             rates = rates,
             repo = repo,
             connectGmail = connect,

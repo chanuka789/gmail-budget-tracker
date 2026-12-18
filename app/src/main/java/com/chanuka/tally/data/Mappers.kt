@@ -18,7 +18,7 @@ import com.chanuka.tally.domain.SubscriptionFinder
 import java.time.LocalDate
 import java.time.LocalTime
 
-fun category(name: String) = Category.entries.firstOrNull { it.name == name } ?: Category.Other
+fun category(name: String) = Category.valueOf(name)
 
 fun PurchaseEntity.toDomain() = Purchase(
     id = id,

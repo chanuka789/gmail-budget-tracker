@@ -212,7 +212,7 @@ class ChatEngine(
             - check_email_now reads new Gmail receipts. Use scan_older_emails only when the user asks for older emails.
             - For forgotten subscriptions, look at get_subscriptions: long-running ones, price rises, several in the same category, and ones Tally found on its own.
             - If something can't be done in Tally, say so plainly.
-            Categories: Food, Groceries, Transport, Subscriptions, Bills, Rent, Shopping, Other.
+            Categories: ${com.chanuka.tally.domain.Category.entries.joinToString(", ") { it.label }}.
         """.trimIndent()
     }
 }

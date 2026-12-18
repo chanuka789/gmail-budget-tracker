@@ -81,11 +81,12 @@ data class ToolResult(
 /** The tools DeepSeek can use in the chat. Reading tools run at once; changes wait for the user's OK. */
 class ChatTools(private val data: ChatData) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val categories = Category.entries.map { it.name }
+    private val categories get() = Category.entries.map { it.label }
 
     // ---------- Definitions sent to DeepSeek ----------
 
-    val definitions: JsonArray = buildJsonArray {
+    /** Built each time, so categories you add are offered to DeepSeek right away. */
+    val definitions: JsonArray get() = buildJsonArray {
         fun tool(name: String, description: String, props: JsonObject = buildJsonObject { }, required: List<String> = emptyList()) =
             add(buildJsonObject {
                 put("type", "function")
@@ -226,7 +227,7 @@ class ChatTools(private val data: ChatData) {
     private fun spends(all: List<Purchase>, r: Range) = all.filter { !it.isWithdrawal && !it.date.isBefore(r.from) && !it.date.isAfter(r.to) }
 
     private fun row(p: Purchase) = buildJsonObject {
-        put("id", p.id); put("date", p.date.toString()); put("merchant", p.merchant); put("category", p.category.name)
+        put("id", p.id); put("date", p.date.toString()); put("merchant", p.merchant); put("category", p.category.label)
         put("amount", money(p.amount))
         if (p.currency != cur) put("charged", "${p.currency} ${String.format(Locale.US, "%,.2f", p.originalAmount)}")
         if (p.isWithdrawal) put("atm_withdrawal", true)
@@ -240,7 +241,7 @@ class ChatTools(private val data: ChatData) {
         return ToolResult(buildJsonObject {
             put("period", r.label); put("from", r.from.toString()); put("to", r.to.toString())
             put("total", money(list.sumOf { it.amount })); put("payments", list.size)
-            putJsonArray("by_category") { byCat.forEach { (c, v) -> add(buildJsonObject { put("category", c.name); put("amount", money(v)); put("value", round(main(v))) }) } }
+            putJsonArray("by_category") { byCat.forEach { (c, v) -> add(buildJsonObject { put("category", c.label); put("amount", money(v)); put("value", round(main(v))) }) } }
             putJsonArray("biggest") { list.sortedByDescending { it.amount }.take(5).forEach { add(row(it)) } }
             put("currency", cur)
         }.toString())
@@ -248,7 +249,7 @@ class ChatTools(private val data: ChatData) {
 
     private suspend fun listPayments(a: JsonObject): ToolResult {
         val r = range(a.s("period"), data.today())
-        val cat = a.s("category")?.let { c -> Category.entries.firstOrNull { it.name.equals(c, true) } }
+        val cat = Category.find(a.s("category"))
         val merchant = a.s("merchant")?.lowercase()
         val limit = (a["limit"]?.jsonPrimitive?.longOrNull?.toInt() ?: 20).coerceIn(1, 40)
         val list = data.purchases().filter { !it.date.isBefore(r.from) && !it.date.isAfter(r.to) }
@@ -275,7 +276,7 @@ class ChatTools(private val data: ChatData) {
             putJsonArray("by_category") {
                 c.byCategory.forEach { x ->
                     add(buildJsonObject {
-                        put("category", x.category.name); put("earlier", money(x.before)); put("later", money(x.now))
+                        put("category", x.category.label); put("earlier", money(x.before)); put("later", money(x.now))
                         put("earlier_value", round(main(x.before))); put("later_value", round(main(x.now)))
                     })
                 }
@@ -293,7 +294,7 @@ class ChatTools(private val data: ChatData) {
             putJsonArray("budgets") {
                 use.forEach { b ->
                     add(buildJsonObject {
-                        put("category", b.category.name); put("limit", money(b.limit)); put("spent", money(b.spent))
+                        put("category", b.category.label); put("limit", money(b.limit)); put("spent", money(b.spent))
                         put("left", money(b.limit - b.spent)); put("used_percent", (b.fraction * 100).toInt())
                         // Spending at this rate, where the month would end.
                         put("on_track_for", money(b.spent / today.dayOfMonth * month.lengthOfMonth()))
@@ -315,7 +316,7 @@ class ChatTools(private val data: ChatData) {
                     val first = paid.firstOrNull()?.date
                     val change = if (paid.size >= 2) paid.last().amount - paid[paid.size - 2].amount else 0.0
                     add(buildJsonObject {
-                        put("name", s.name); put("category", s.category.name); put("cycle", s.cycle)
+                        put("name", s.name); put("category", s.category.label); put("cycle", s.cycle)
                         put("per_month", money(s.monthlyAmount)); put("per_year", money(s.monthlyAmount * 12))
                         put("next_renewal", s.nextRenewal.toString())
                         put("times_paid", paid.size)
@@ -376,7 +377,7 @@ class ChatTools(private val data: ChatData) {
 
     // ---------- Changes: each waits for the user's OK ----------
 
-    private fun category(a: JsonObject, key: String = "category"): Category? = a.s(key)?.let { c -> Category.entries.firstOrNull { it.name.equals(c, true) || it.label.equals(c, true) } }
+    private fun category(a: JsonObject, key: String = "category"): Category? = Category.find(a.s(key))
     private fun date(a: JsonObject, key: String): LocalDate? = a.s(key)?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
     private fun code(s: String?): String? = s?.let { com.chanuka.tally.domain.Currency.normalize(it) ?: it.trim().uppercase().takeIf { c -> c.matches(Regex("[A-Z]{3}")) } }
     private fun fmt(amount: Double, currency: String) = currency + " " + String.format(Locale.US, "%,.2f", amount)

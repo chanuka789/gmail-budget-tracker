@@ -33,7 +33,11 @@ import java.time.LocalDate
 class ChatTest {
     private val today = LocalDate.of(2026, 12, 18)
 
-    private class FakeData(val today: LocalDate) : ChatData {
+    companion object {
+        fun anyData(): ChatData = FakeData(LocalDate.of(2026, 12, 18))
+    }
+
+    class FakeData(val today: LocalDate) : ChatData {
         val list = mutableListOf(
             Purchase(1, "Talabat", Category.Food, 45.0, LocalDate.of(2026, 12, 15)),
             Purchase(2, "Carrefour", Category.Groceries, 230.5, LocalDate.of(2026, 12, 10)),

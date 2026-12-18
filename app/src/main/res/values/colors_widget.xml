@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker previews: the same colours as the widgets themselves. -->
+<resources>
+    <color name="widget_surface">#F5FFFBF7</color>
+    <color name="widget_ink">#FF211E1B</color>
+    <color name="widget_muted">#FF645F59</color>
+    <color name="widget_crail">#FFA44626</color>
+    <color name="widget_track">#2B80776B</color>
+</resources>

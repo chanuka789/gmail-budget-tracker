@@ -108,6 +108,7 @@ fun TransactionsScreen(period: Period, onPeriod: (Period) -> Unit) {
     ) {
         item {
             ScreenTitle("Activity", modifier = Modifier.enterOnce(0)) {
+                com.chanuka.tally.ui.components.SideChip()
                 CircleButton(Lucide.Plus, "Add a cash spend", addSpend)
             }
         }
@@ -264,6 +265,21 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             InfoRow("Found in", p.sources.joinToString(" + ") { it.label })
             p.cardLast4?.let { InfoRow("Card", "•••• $it") }
         }
+        Spacer(Modifier.height(12.dp))
+        NoteCard(p)
+        Spacer(Modifier.height(12.dp))
+        val companyName = tally.company.shownName
+        TallyCard(padding = 16.dp, onClick = { next = "side" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (p.company) Lucide.User else Lucide.Building2, null, tint = c.accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (p.company) "Move to Personal" else "Move to $companyName", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                    Text(if (p.company) "It's your own spending" else "It's a company payment", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+                }
+                Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
+            }
+        }
         if (p.gmailId != null) {
             Spacer(Modifier.height(12.dp))
             SecondaryButton("Open in Gmail", {
@@ -283,6 +299,7 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
     when (next) {
         "category" -> com.chanuka.tally.ui.sheets.ChangeCategorySheet(p) { next = null; onDismiss() }
         "split" -> com.chanuka.tally.ui.sheets.SplitCashSheet(p) { next = null; onDismiss() }
+        "side" -> MoveSideSheet(p) { moved -> next = null; if (moved) onDismiss() }
         "delete" -> com.chanuka.tally.ui.components.TallyDialog(
             title = "Delete this payment?",
             text = if (p.gmailId != null) "It leaves your totals. The email stays in Gmail and won't be read again." else "It leaves your totals.",
@@ -292,5 +309,51 @@ private fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             icon = Lucide.Trash,
             destructive = true,
         )
+    }
+}
+
+/** A note on the payment, saved when you tap Save. */
+@Composable
+private fun NoteCard(p: Purchase) {
+    val c = LocalTallyColors.current
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    var text by remember(p.id) { mutableStateOf(p.note.orEmpty()) }
+    val changed = text.trim() != p.note.orEmpty().trim()
+    TallyCard(padding = 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Lucide.StickyNote, null, tint = c.ink, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Note", style = MaterialTheme.typography.titleMedium, color = c.ink, modifier = Modifier.weight(1f))
+            androidx.compose.animation.AnimatedVisibility(changed) {
+                com.chanuka.tally.ui.components.LinkText("Save", {
+                    scope.launch { tally.repo?.setNote(p, text); snackbar.showSnackbar(if (text.isBlank()) "Note removed" else "Note saved") }
+                })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        com.chanuka.tally.ui.sheets.TallyField(text, { text = it.take(300) }, "Note on this payment", hint = "Like who it was for, or what it covered")
+    }
+}
+
+/** Moves the payment to the other side, with the choice to send every payment from that merchant there. */
+@Composable
+private fun MoveSideSheet(p: Purchase, onDone: (moved: Boolean) -> Unit) {
+    val tally = LocalTally.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val toCompany = !p.company
+    val name = if (toCompany) tally.company.shownName else "Personal"
+    var always by remember { mutableStateOf(false) }
+    TallySheet({ onDone(false) }, title = "Move to $name?", subtitle = "${p.merchant}, ${shown(p.amount)} on ${p.date.format(fullDate)}. It leaves this side's totals and shows under $name.") {
+        com.chanuka.tally.ui.sheets.SwitchLine(
+            "Always for ${p.merchant}", "Every payment from ${p.merchant}, now and later, goes to $name", always, { always = it },
+        )
+        Spacer(Modifier.height(16.dp))
+        PrimaryButton("Move to $name", {
+            scope.launch { tally.repo?.moveToBook(p, toCompany, always); snackbar.showSnackbar("Moved to $name") }
+            onDone(true)
+        }, Modifier.fillMaxWidth())
     }
 }

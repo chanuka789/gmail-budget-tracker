@@ -45,4 +45,16 @@ object Alerts {
                 "${d.currency} ${"%,.0f".format(Money.atMaturity(d))} on ${d.maturity}. Decide whether to renew it.",
             )
         }
+
+    /** A bill coming up: from [Bill.remindDaysBefore] days before it's due, and on the day. */
+    fun bills(bills: List<Bill>, today: LocalDate): List<Alert> = bills
+        .filter { ChronoUnit.DAYS.between(today, it.due) in 0..it.remindDaysBefore.toLong() }
+        .map { b ->
+            val d = ChronoUnit.DAYS.between(today, b.due)
+            Alert(
+                "bill:${b.id}:${b.due}", "Bill",
+                "${b.name} is due ${if (d == 0L) "today" else if (d == 1L) "tomorrow" else "in $d days"}",
+                "${b.currency} ${"%,.2f".format(b.amount)} on ${b.due.dayOfMonth} ${b.due.month.name.lowercase().replaceFirstChar { it.uppercase() }}.",
+            )
+        }
 }

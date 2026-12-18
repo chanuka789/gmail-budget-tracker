@@ -24,9 +24,10 @@ class Category private constructor(val name: String, val label: String, val argb
         val Bills = Category("Bills", "Bills", 0xFF589A89, false)
         val Rent = Category("Rent", "Rent", 0xFFAA7452, false)
         val Shopping = Category("Shopping", "Shopping", 0xFFC7798F, false)
+        val Fees = Category("Fees", "Bank fees", 0xFF7D7469, false)
         val Other = Category("Other", "Other", 0xFF968F83, false)
 
-        val builtIn: List<Category> = listOf(Food, Groceries, Transport, Subscriptions, Bills, Rent, Shopping, Other)
+        val builtIn: List<Category> = listOf(Food, Groceries, Transport, Subscriptions, Bills, Rent, Shopping, Fees, Other)
 
         /** Colours offered for a new category: warm tones that match the built-in ones. */
         val palette: List<Long> = listOf(0xFFD5714B, 0xFFB5895A, 0xFF7E9C6B, 0xFF4F8A8B, 0xFF6F7FB0, 0xFFA0729A, 0xFFC4677A, 0xFF8C7A6B, 0xFFB0A04A, 0xFF5E9E7A)
@@ -80,7 +81,45 @@ data class Purchase(
     val note: String? = null,
     /** Gmail's id for the email, to open it in Gmail. */
     val gmailId: String? = null,
-)
+    /** Spent, received or sent to your own account. Only spending counts as spending. */
+    val kind: MoveKind = MoveKind.Spend,
+    val company: Boolean = false,
+    /** Both halves of a transfer to yourself share this number. */
+    val transferId: Long? = null,
+    /** The salary or income in Accounts that this received money is. */
+    val incomeId: Long? = null,
+) {
+    val book: Book get() = if (company) Book.Company else Book.Personal
+}
+
+/** Your own money or the company's. The whole app shows one side at a time. */
+enum class Book(val label: String) { Personal("Personal"), Company("Company") }
+
+/** What a row records: money spent, money received, or money sent to one of your own accounts. */
+enum class MoveKind(val saved: String) {
+    Spend("spend"), In("in"), Out("out");
+    companion object { fun of(s: String?) = entries.firstOrNull { it.saved == s } ?: Spend }
+}
+
+/** A bill you pay yourself. Tally reminds you [remindDaysBefore] days before [due]. */
+data class Bill(
+    val id: Long,
+    val name: String,
+    val amount: Double,
+    val currency: String,
+    val due: LocalDate,
+    /** "Monthly", "Yearly" or "Once". */
+    val repeat: String = "Monthly",
+    val remindDaysBefore: Int = 3,
+    val company: Boolean = false,
+) {
+    /** The due day after this one, or null for a one-off bill. */
+    fun next(): LocalDate? = when (repeat) {
+        "Monthly" -> due.plusMonths(1)
+        "Yearly" -> due.plusYears(1)
+        else -> null
+    }
+}
 
 data class Subscription(
     val name: String,
@@ -94,6 +133,7 @@ data class Subscription(
     val currency: String = "QAR",
     val active: Boolean = true,
     val autoDetected: Boolean = false,
+    val company: Boolean = false,
 )
 
 data class CategoryTotal(val category: Category, val amount: Double)

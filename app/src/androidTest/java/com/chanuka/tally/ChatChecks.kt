@@ -89,6 +89,7 @@ class ChatChecks {
         }
         repo.prefsStore.update { it.copy(lock = false, mainCurrency = "QAR") }
         com.chanuka.tally.domain.Display.set("QAR", emptyMap())
+        repo.setBook(com.chanuka.tally.domain.Book.Personal)
         repo.chatApiForTests = FakeDeepSeek()
         repo.aiReadyForTests()
         repo.chat.clear()

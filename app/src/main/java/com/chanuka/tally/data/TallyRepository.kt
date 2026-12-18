@@ -25,6 +25,7 @@ import com.chanuka.tally.domain.Category
 import com.chanuka.tally.domain.Currency
 import com.chanuka.tally.domain.Deposit
 import com.chanuka.tally.domain.Income
+import com.chanuka.tally.domain.Book
 import com.chanuka.tally.domain.Purchase
 import com.chanuka.tally.domain.Subscription
 import com.chanuka.tally.domain.SubscriptionFinder
@@ -96,7 +97,16 @@ class TallyRepository private constructor(private val context: Context) {
 
     // Turning database rows into what the screens show happens off the screen's thread.
     val purchases: Flow<List<Purchase>> = db.purchases().observeAll().map { list -> list.map { it.toDomain() } }.flowOn(Dispatchers.Default)
-    val budgets: Flow<Map<Category, Double>> = money.observeBudgets().map { l -> l.associate { category(it.category) to it.monthlyLimit } }.flowOn(Dispatchers.Default)
+    /** Budgets of both sides: company budgets are saved with "c:" before the category. */
+    val allBudgets: Flow<Map<Book, Map<Category, Double>>> = money.observeBudgets().map { l ->
+        val (c, p) = l.partition { it.category.startsWith(COMPANY_BUDGET) }
+        mapOf(
+            Book.Personal to p.associate { category(it.category) to it.monthlyLimit },
+            Book.Company to c.associate { category(it.category.removePrefix(COMPANY_BUDGET)) to it.monthlyLimit },
+        )
+    }.flowOn(Dispatchers.Default)
+    val budgets: Flow<Map<Category, Double>> = allBudgets.map { it[Book.Personal].orEmpty() }
+    val bills: Flow<List<com.chanuka.tally.domain.Bill>> = money.observeBills().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
     val accounts: Flow<List<Account>> = money.observeAccounts().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
     val deposits: Flow<List<Deposit>> = money.observeDeposits().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
     val incomes: Flow<List<Income>> = money.observeIncomes().map { l -> l.map { it.toDomain() } }.flowOn(Dispatchers.Default)
@@ -105,8 +115,59 @@ class TallyRepository private constructor(private val context: Context) {
 
     // Your own categories are loaded first, so every payment that uses one reads it back correctly.
     private val _categories = MutableStateFlow(loadCategories())
-    /** Your own categories, after the eight built-in ones. */
+    /** Your own categories, after the built-in ones. */
     val customCategories: StateFlow<List<Category>> = _categories.asStateFlow()
+
+    // ---- Personal and company ----
+
+    private val _book = MutableStateFlow(if (prefsSp.getString(KEY_BOOK, null) == Book.Company.name) Book.Company else Book.Personal)
+    /** Which side the app shows: your own money or the company's. */
+    val book: StateFlow<Book> = _book.asStateFlow()
+    fun setBook(b: Book) { _book.value = b; prefsSp.edit().putString(KEY_BOOK, b.name).apply() }
+
+    /** The company's own settings. */
+    data class CompanyInfo(val name: String, val currency: String, val registration: String, val alwaysCompany: Set<String>) {
+        val shownName: String get() = name.ifBlank { "Company" }
+    }
+    private val _company = MutableStateFlow(loadCompany())
+    val company: StateFlow<CompanyInfo> = _company.asStateFlow()
+    private fun loadCompany() = CompanyInfo(
+        prefsSp.getString(KEY_COMPANY_NAME, "").orEmpty(), prefsSp.getString(KEY_COMPANY_CURRENCY, "QAR") ?: "QAR",
+        prefsSp.getString(KEY_COMPANY_REG, "").orEmpty(), prefsSp.getStringSet(KEY_COMPANY_MERCHANTS, emptySet()).orEmpty(),
+    )
+    fun setCompanyInfo(name: String, currency: String, registration: String) {
+        prefsSp.edit().putString(KEY_COMPANY_NAME, name.trim().take(40)).putString(KEY_COMPANY_CURRENCY, currency)
+            .putString(KEY_COMPANY_REG, registration.trim().take(40)).apply()
+        _company.value = loadCompany()
+    }
+    /** Stops a merchant going to the company side by itself. */
+    fun forgetCompanyMerchant(merchantKey: String) {
+        prefsSp.edit().putStringSet(KEY_COMPANY_MERCHANTS, _company.value.alwaysCompany - merchantKey).apply()
+        _company.value = loadCompany()
+    }
+
+    /**
+     * Moves a payment to the company side or back to personal. With [always], every payment from that
+     * merchant moves too, now and when Tally finds new ones.
+     */
+    suspend fun moveToBook(p: Purchase, company: Boolean, always: Boolean = false): Unit = withContext(Dispatchers.Default) {
+        db.purchases().setCompany(p.id, company)
+        if (always) {
+            val key = merchantKey(p.merchant)
+            val set = if (company) _company.value.alwaysCompany + key else _company.value.alwaysCompany - key
+            prefsSp.edit().putStringSet(KEY_COMPANY_MERCHANTS, set).apply()
+            _company.value = loadCompany()
+            db.purchases().setCompanyForMerchant(p.merchant, company)
+        }
+    }
+
+    /** A note on any payment, personal or company. Empty removes it. */
+    suspend fun setNote(p: Purchase, note: String?): Unit = withContext(Dispatchers.Default) {
+        db.purchases().setNote(p.id, note?.trim()?.take(300)?.ifBlank { null })
+    }
+
+    /** Spending of one side, newest first. */
+    suspend fun spendsOf(book: Book): List<Purchase> = com.chanuka.tally.domain.Moves.spending(db.purchases().all().map { it.toDomain() }, book)
 
     private fun loadCategories(): List<Category> {
         val list = prefsSp.getString(KEY_CATEGORIES, null)?.let { raw ->
@@ -158,7 +219,7 @@ class TallyRepository private constructor(private val context: Context) {
         if (!c.custom) return@withContext
         db.purchases().moveCategory(c.name, Category.Other.name)
         money.moveSubscriptions(c.name, Category.Other.name)
-        money.deleteBudget(c.name)
+        money.deleteBudget(c.name); money.deleteBudget(COMPANY_BUDGET + c.name)
         money.deleteRulesFor(c.name)
         saveCategories(_categories.value.filter { it != c }.map { Triple(it.name, it.label, it.argb) })
     }
@@ -380,9 +441,129 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
     suspend fun afterNewPurchases(): Unit = withContext(Dispatchers.Default) {
+        reconcileMoves()
         dedupe()
         detectSubscriptions()
         if (prefs.value.monthlySummary) writeSummary(YearMonth.now().minusMonths(1), onlyIfMissing = true)
+    }
+
+    // ---- Money received and transfers home ----
+
+    /**
+     * Places money that isn't spending and new rows on the right side:
+     * - each received or sent amount goes to the account it names (last 4 digits, or the bank and currency);
+     * - payments from a company account, or from a merchant you always put in Company, go to the company side;
+     * - received money that is a salary set up in Accounts is joined to it, so it's counted once (Tally asks when unsure);
+     * - a transfer from CBQ and the money arriving in Sri Lanka are joined, at the rate you got, so neither is spending.
+     */
+    suspend fun reconcileMoves(): Unit = withContext(Dispatchers.Default) {
+        val dao = db.purchases()
+        val accounts = money.accounts().map { it.toDomain() }
+        val incomes = money.incomes().map { it.toDomain() }
+        val r = rates.value
+        val lastDone = prefsSp.getLong(KEY_RECONCILED, 0L)
+        var rows = dao.all()
+        val companyMerchants = _company.value.alwaysCompany
+        for (e in rows) {
+            var x = e
+            if (x.accountId == null && x.kind != "spend") findAccount(x, accounts)?.let { x = x.copy(accountId = it.id) }
+            if (x.id > lastDone && !x.company) {
+                val acc = accounts.firstOrNull { it.id == x.accountId } ?: x.cardLast4?.let { l4 -> accounts.firstOrNull { it.cardLast4 == l4 } }
+                if (acc?.company == true || (x.kind == "spend" && merchantKey(x.merchant) in companyMerchants)) x = x.copy(company = true)
+            }
+            if (x != e) dao.update(x)
+        }
+        prefsSp.edit().putLong(KEY_RECONCILED, rows.maxOfOrNull { it.id } ?: lastDone).apply()
+        rows = dao.all()
+        val domain = rows.map { it.toDomain() }
+        val today = LocalDate.now()
+        // Salary: once Tally is sure, the received money is the income; when not sure, it asks.
+        for (p in domain.filter { it.kind == com.chanuka.tally.domain.MoveKind.In && it.incomeId == null && it.transferId == null }) {
+            val e = rows.first { it.id == p.id }
+            if (e.summary.startsWith(DECIDED)) continue
+            val best = com.chanuka.tally.domain.Moves.bestIncome(p, incomes, r) ?: continue
+            when (best.second) {
+                com.chanuka.tally.domain.Moves.Fit.Sure -> dao.update(e.copy(incomeId = best.first.id, merchant = best.first.name, needsCheck = false))
+                else -> if (!e.needsCheck) dao.update(e.copy(needsCheck = true))
+            }
+        }
+        // Transfers home: the sending side and the arriving side, joined.
+        val fresh = dao.all().map { it.toDomain() }
+        for (pair in com.chanuka.tally.domain.Moves.pairTransfers(fresh, fresh, r)) {
+            val outE = dao.byId(pair.out.id) ?: continue
+            val inE = dao.byId(pair.inn.id) ?: continue
+            val toName = accounts.firstOrNull { it.id == inE.accountId }?.name ?: com.chanuka.tally.domain.parse.ReceiptParsers.senderName(inE.sender)
+            val fromName = accounts.firstOrNull { it.id == outE.accountId }?.name ?: "CBQ"
+            dao.update(outE.copy(transferId = outE.id, merchant = "Transfer to $toName", needsCheck = false))
+            dao.update(inE.copy(transferId = outE.id, merchant = "Transfer from $fromName", needsCheck = false, company = outE.company))
+        }
+        // One side only, after 5 days: Tally asks what it was.
+        for (e in dao.all()) {
+            if (e.kind == "spend" || e.transferId != null || e.incomeId != null || e.needsCheck || e.summary.startsWith(DECIDED)) continue
+            val old = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.ofEpochDay(e.epochDay), today) >= 5
+            val lonely = e.kind == "out" || (e.kind == "in" && e.currency != "QAR" && !e.merchant.equals("Salary", true))
+            if (old && lonely) dao.update(e.copy(needsCheck = true))
+        }
+    }
+
+    /** The account a bank email is about: its last 4 digits, else the only account at that bank in that currency. */
+    private fun findAccount(e: PurchaseEntity, accounts: List<Account>): Account? {
+        e.cardLast4?.let { l4 -> accounts.firstOrNull { it.cardLast4 == l4 }?.let { return it } }
+        val bank = com.chanuka.tally.domain.parse.ReceiptParsers.bankOf(e.sender + " " + e.summary) ?: bankFromName(e.sender) ?: return null
+        val words = when (bank) {
+            "CBQ" -> listOf("cbq", "commercial bank of qatar")
+            "Commercial Bank" -> listOf("commercial bank", "combank", "flash")
+            else -> listOf("nations", "ntb")
+        }
+        val fits = accounts.filter { a -> a.kind == AccountKind.Bank && words.any { a.name.lowercase().contains(it) } && (a.currency == e.currency) }
+            .filterNot { bank == "Commercial Bank" && it.name.lowercase().contains("qatar") }
+        return fits.singleOrNull()
+    }
+
+    private fun bankFromName(sender: String): String? = when {
+        sender.contains("CBQ", true) || sender.contains("Commercial Bank of Qatar", true) -> "CBQ"
+        sender.contains("Nations Trust", true) || sender.contains("NTB", false) -> "Nations Trust"
+        sender.contains("Commercial Bank", true) || sender.contains("ComBank", true) -> "Commercial Bank"
+        else -> null
+    }
+
+    /** Your answer on received or sent money Tally wasn't sure about. */
+    enum class MoveAnswer { IsSalary, OwnTransfer, OtherMoney, WasPayment, NotMine }
+
+    suspend fun answerMove(p: Purchase, answer: MoveAnswer, income: Income? = null): Unit = withContext(Dispatchers.Default) {
+        val e = db.purchases().byId(p.id) ?: return@withContext
+        val decided = DECIDED + e.summary.removePrefix(DECIDED)
+        when (answer) {
+            MoveAnswer.IsSalary -> db.purchases().update(e.copy(incomeId = income?.id, merchant = income?.name ?: e.merchant, needsCheck = false, summary = decided))
+            MoveAnswer.OwnTransfer, MoveAnswer.OtherMoney -> db.purchases().update(e.copy(needsCheck = false, summary = decided))
+            MoveAnswer.WasPayment -> db.purchases().update(e.copy(kind = "spend", needsCheck = true, summary = decided))
+            MoveAnswer.NotMine -> db.purchases().delete(e)
+        }
+    }
+
+    /** Money received and sent of one side, newest first. */
+    suspend fun movesOf(book: Book): List<Purchase> = db.purchases().moves().map { it.toDomain() }.filter { it.book == book }
+
+    // ---- Weekly summary ----
+
+    /** The Sunday summary, saved so the chat shows it. Returns its text, or null when there was no spending. */
+    suspend fun writeWeekSummary(sunday: LocalDate = LocalDate.now()): String? = withContext(Dispatchers.Default) {
+        val rows = db.purchases().all().map { it.toDomain() }
+        val personal = com.chanuka.tally.domain.Insights.week(com.chanuka.tally.domain.Moves.spending(rows, Book.Personal), sunday)
+        val comp = com.chanuka.tally.domain.Insights.week(com.chanuka.tally.domain.Moves.spending(rows, Book.Company), sunday)
+        if (personal.payments == 0 && comp.payments == 0) return@withContext null
+        val cur = prefs.value.mainCurrency
+        val per = Currency.toQar(1.0, cur, rates.value)
+        fun m(qar: Double) = cur + " " + String.format(java.util.Locale.US, "%,.2f", qar / per)
+        val text = com.chanuka.tally.domain.Insights.weekText(personal, comp.takeIf { it.payments > 0 || it.lastWeek > 0 }, _company.value.shownName, ::m)
+        money.saveSummary(SummaryEntity(WEEK + personal.from.toString(), text, System.currentTimeMillis()))
+        text
+    }
+
+    /** The summary of the week that ended last Sunday (or today, on a Sunday). */
+    fun latestWeek(): Flow<String?> {
+        val sunday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SUNDAY))
+        return money.observeSummary(WEEK + sunday.minusDays(6).toString()).map { it?.text }
     }
 
     /** Hooks for notifications and widgets, set up by the app. */
@@ -443,7 +624,7 @@ class TallyRepository private constructor(private val context: Context) {
     suspend fun writeSummary(month: YearMonth, onlyIfMissing: Boolean = false): String? {
         if (onlyIfMissing && money.summaryOf(month.toString()) != null) return null
         val a = assistant() ?: return "Add your DeepSeek key in Settings first"
-        val all = db.purchases().all().map { it.toDomain() }
+        val all = spendsOf(Book.Personal)
         val s = summarize(all, month)
         if (s.total <= 0) return "No spending in that month yet"
         return try {
@@ -476,7 +657,7 @@ class TallyRepository private constructor(private val context: Context) {
     /** Cash or any manual spend. Cash comes out of the cash wallet. */
     suspend fun addManual(
         merchant: String, amount: Double, currency: String, category: Category, date: LocalDate,
-        note: String?, accountId: Long?,
+        note: String?, accountId: Long?, company: Boolean = false,
     ): Unit = withContext(Dispatchers.Default) {
         val now = LocalTime.now()
         db.purchases().insert(
@@ -486,7 +667,7 @@ class TallyRepository private constructor(private val context: Context) {
                 amountQar = Currency.toQar(amount, currency, rates.value), epochDay = date.toEpochDay(),
                 minuteOfDay = now.hour * 60 + now.minute, sources = "Manual", sender = "Added by you",
                 summary = note.orEmpty(), cardLast4 = null, isWithdrawal = false, needsCheck = false,
-                accountId = accountId ?: cashWalletId(), note = note,
+                accountId = accountId ?: if (company) null else cashWalletId(), note = note, company = company,
             ),
         )
         afterNewPurchases()
@@ -601,6 +782,7 @@ class TallyRepository private constructor(private val context: Context) {
      */
     suspend fun dedupe(): Unit = withContext(Dispatchers.Default) {
         val recent = db.purchases().between(LocalDate.now().minusDays(10).toEpochDay(), LocalDate.now().plusDays(1).toEpochDay()).map { it.toDomain() }
+            .filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
         val pairs = com.chanuka.tally.domain.Matcher.pairs(recent, _ignoredPairs.value)
         val a = if (prefs.value.smartMatch) assistant() else null
         for ((n, e, m) in pairs) {
@@ -624,17 +806,18 @@ class TallyRepository private constructor(private val context: Context) {
     private fun sentAlerts(): Set<String> = prefsSp.getStringSet(KEY_SENT, emptySet()).orEmpty()
 
     /** Budget, renewal and deposit alerts not sent yet. Marks them as sent. */
-    suspend fun newAlerts(): List<com.chanuka.tally.domain.Alert> {
-        val purchases = db.purchases().all().map { it.toDomain() }
-        val budgets = money.observeBudgets().first().associate { category(it.category) to it.monthlyLimit }
+    suspend fun newAlerts(onlyKind: String? = null): List<com.chanuka.tally.domain.Alert> {
+        val purchases = spendsOf(Book.Personal)
+        val budgets = money.budgets().filterNot { it.category.startsWith(COMPANY_BUDGET) }.associate { category(it.category) to it.monthlyLimit }
         val subs = money.subscriptions().map { it.toDomain(rates.value) }
         val deposits = money.deposits().map { it.toDomain() }
         val today = LocalDate.now()
         val all = com.chanuka.tally.domain.Alerts.budgets(purchases, budgets, YearMonth.now()) +
             com.chanuka.tally.domain.Alerts.renewals(subs, today) +
-            com.chanuka.tally.domain.Alerts.deposits(deposits, today)
+            com.chanuka.tally.domain.Alerts.deposits(deposits, today) +
+            com.chanuka.tally.domain.Alerts.bills(money.bills().map { it.toDomain() }, today)
         val sent = sentAlerts()
-        val fresh = all.filter { it.key !in sent }
+        val fresh = all.filter { it.key !in sent && (onlyKind == null || it.kind == onlyKind) }
         // Keep the list short: only keys that could still come up.
         val keep = (sent.filter { k -> all.any { it.key == k } } + fresh.map { it.key }).toSet()
         prefsSp.edit().putStringSet(KEY_SENT, keep).apply()
@@ -688,40 +871,62 @@ class TallyRepository private constructor(private val context: Context) {
     // ---- The chat ----
 
     /** The DeepSeek chat. It belongs to the app, so leaving the screen doesn't lose it. */
-    val chat: com.chanuka.tally.data.chat.ChatEngine by lazy {
-        com.chanuka.tally.data.chat.ChatEngine({ chatApiForTests ?: secrets.get(SecretBox.DEEPSEEK_KEY)?.let { DeepSeekApi(it) } }, ChatSource())
+    private val chats = java.util.concurrent.ConcurrentHashMap<Book, com.chanuka.tally.data.chat.ChatEngine>()
+    /** Each side has its own chat, so a company question never mixes with your own money. */
+    fun chatFor(b: Book): com.chanuka.tally.data.chat.ChatEngine = chats.getOrPut(b) {
+        com.chanuka.tally.data.chat.ChatEngine({ chatApiForTests ?: secrets.get(SecretBox.DEEPSEEK_KEY)?.let { DeepSeekApi(it) } }, ChatSource(b))
     }
+    /** The chat of the side the app shows now. */
+    val chat: com.chanuka.tally.data.chat.ChatEngine get() = chatFor(_book.value)
 
     /** Emulator tests answer the chat with DeepSeek's real answer format, without the internet. */
     @Volatile internal var chatApiForTests: com.chanuka.tally.data.ai.ToolChatApi? = null
     internal fun aiReadyForTests() { _ai.value = AiState.Ready }
 
     /** Runs a chat message in the app's own scope, so it finishes even if the screen closes. */
-    fun chatSend(text: String, jpegs: List<ByteArray> = emptyList(), files: List<String> = emptyList()) { scope.launch { chat.send(text, jpegs, files) } }
-    fun chatRetry() { scope.launch { chat.retry() } }
+    fun chatSend(text: String, jpegs: List<ByteArray> = emptyList(), files: List<String> = emptyList()) { val c = chat; scope.launch { c.send(text, jpegs, files) } }
+    fun chatRetry() { val c = chat; scope.launch { c.retry() } }
 
-    private inner class ChatSource : com.chanuka.tally.data.chat.ChatData {
+    private inner class ChatSource(override val book: Book) : com.chanuka.tally.data.chat.ChatData {
         override fun today(): LocalDate = LocalDate.now()
         override val mainCurrency: String get() = prefs.value.mainCurrency
+        override val companyName: String get() = _company.value.shownName
         override fun qarPer(currency: String): Double = Currency.toQar(1.0, currency, rates.value)
-        override suspend fun purchases() = db.purchases().all().map { it.toDomain() }
-        override suspend fun budgets() = money.budgets().associate { category(it.category) to it.monthlyLimit }
-        override suspend fun subscriptions() = money.subscriptions().map { it.toDomain(rates.value) }
+        private suspend fun rows() = db.purchases().all().map { it.toDomain() }
+        override suspend fun purchases() = purchasesOf(book)
+        override suspend fun purchasesOf(b: Book) = com.chanuka.tally.domain.Moves.spending(rows(), b)
+        override suspend fun moves() = rows().filter { it.kind != com.chanuka.tally.domain.MoveKind.Spend && it.book == book }
+        override suspend fun budgets() = allBudgets.first()[book].orEmpty()
+        override suspend fun subscriptions() = money.subscriptions().filter { it.company == (book == Book.Company) }.map { it.toDomain(rates.value) }
         override suspend fun accounts(): List<Pair<Account, Double>> {
-            val all = purchases(); val inc = incomes()
-            return money.accounts().map { it.toDomain() }.map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value) }
+            val all = rows(); val inc = money.incomes().map { it.toDomain() }
+            return money.accounts().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
+                .map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value) }
         }
-        override suspend fun incomes() = money.incomes().map { it.toDomain() }
-        override suspend fun goal() = _goal.value
+        override suspend fun incomes() = money.incomes().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
+        override suspend fun goal() = if (book == Book.Personal) _goal.value else null
+        override suspend fun bills() = money.bills().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
         override suspend fun addPayment(merchant: String, amount: Double, currency: String, category: Category, date: LocalDate, note: String?) =
-            addManual(merchant, amount, currency, category, date, note, null)
+            addManual(merchant, amount, currency, category, date, note, null, company = book == Book.Company)
         override suspend fun updatePayment(p: Purchase, merchant: String, amount: Double, currency: String, category: Category, date: LocalDate) =
             updatePurchase(p, merchant, amount, currency, category, date)
         override suspend fun deletePayment(p: Purchase) = deletePurchase(p)
         override suspend fun splitPayment(p: Purchase, parts: List<Pair<Category, Double>>) = splitPurchase(p, parts)
-        override suspend fun setBudget(category: Category, limitQar: Double?) { this@TallyRepository.setBudget(category, limitQar) }
+        override suspend fun setBudget(category: Category, limitQar: Double?) { this@TallyRepository.setBudget(category, limitQar, book) }
         override suspend fun setGoal(goal: com.chanuka.tally.domain.SavingsGoal?) = this@TallyRepository.setGoal(goal)
         override suspend fun setMainCurrency(code: String) = this@TallyRepository.setMainCurrency(code)
+        override suspend fun moveToBook(p: Purchase, company: Boolean, always: Boolean) = this@TallyRepository.moveToBook(p, company, always)
+        override suspend fun setNote(p: Purchase, note: String?) = this@TallyRepository.setNote(p, note)
+        override suspend fun addCategory(label: String): Category? =
+            this@TallyRepository.addCategory(label, Category.palette[Category.entries.count { it.custom } % Category.palette.size])
+        override suspend fun renameCategory(c: Category, label: String): Boolean = editCategory(c, label, c.argb)
+        override suspend fun removeCategory(c: Category) { this@TallyRepository.removeCategory(c) }
+        override suspend fun moveMerchant(merchant: String, to: Category): Int = withContext(Dispatchers.Default) {
+            val n = db.purchases().recategorize(merchant, to.name)
+            money.saveRule(com.chanuka.tally.data.db.MerchantRuleEntity(merchantKey(merchant), to.name))
+            n
+        }
+        override suspend fun addBill(b: com.chanuka.tally.domain.Bill) = saveBill(b.copy(company = book == Book.Company))
         override suspend fun checkEmail(): String {
             if (!isConnected()) return "Gmail isn't connected yet. The user can connect it in Settings."
             sync()
@@ -744,14 +949,32 @@ class TallyRepository private constructor(private val context: Context) {
 
     // ---- Budgets, accounts, deposits, income, subscriptions ----
 
-    suspend fun setBudget(c: Category, limit: Double?) =
-        if (limit == null || limit <= 0) money.deleteBudget(c.name) else money.saveBudget(BudgetEntity(c.name, limit))
+    suspend fun setBudget(c: Category, limit: Double?, book: Book = Book.Personal) {
+        val key = if (book == Book.Company) COMPANY_BUDGET + c.name else c.name
+        if (limit == null || limit <= 0) money.deleteBudget(key) else money.saveBudget(BudgetEntity(key, limit))
+    }
 
-    suspend fun saveAccount(a: Account) { money.saveAccount(a.toEntity()) }
+    // ---- Bills ----
+
+    suspend fun saveBill(b: com.chanuka.tally.domain.Bill) { money.saveBill(b.toEntity()) }
+    suspend fun deleteBill(b: com.chanuka.tally.domain.Bill) { money.deleteBill(b.toEntity()) }
+    /** Marks a bill paid: a repeating one moves to its next due day, a one-off one goes. */
+    suspend fun billPaid(b: com.chanuka.tally.domain.Bill) {
+        val next = b.next()
+        if (next == null) deleteBill(b) else saveBill(b.copy(due = next))
+    }
+
+    suspend fun saveAccount(a: Account) {
+        val before = money.accounts().firstOrNull { it.id == a.id }
+        val id = money.saveAccount(a.toEntity()).takeIf { it > 0 } ?: a.id
+        // Turning an account into a company account (or back) moves its payments with it.
+        if (before != null && before.company != a.company) db.purchases().setCompanyForAccount(a.id, a.company)
+        if (before == null && id > 0) reconcileMoves()
+    }
     suspend fun deleteAccount(a: Account) { if (a.kind != AccountKind.Cash) money.deleteAccount(a.toEntity()) }
     suspend fun saveDeposit(d: Deposit) { money.saveDeposit(d.toEntity()) }
     suspend fun deleteDeposit(d: Deposit) { money.deleteDeposit(d.toEntity()) }
-    suspend fun saveIncome(i: Income) { money.saveIncome(i.toEntity()) }
+    suspend fun saveIncome(i: Income) { money.saveIncome(i.toEntity()); reconcileMoves() }
     suspend fun deleteIncome(i: Income) { money.deleteIncome(i.toEntity()) }
     suspend fun saveSubscription(s: Subscription) { money.saveSubscription(s.toEntity()) }
     suspend fun deleteSubscription(s: Subscription) { money.deleteSubscription(s.toEntity()) }
@@ -767,17 +990,21 @@ class TallyRepository private constructor(private val context: Context) {
     private suspend fun detectSubscriptions() {
         val saved = money.subscriptions()
         val known = saved.map { merchantKey(it.name) }.toSet() + ignoredSubs()
-        val all = db.purchases().all().map { it.toDomain() }
+        val rows = db.purchases().all().map { it.toDomain() }
+        val all = rows.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
         // The newest website seen for each merchant, from DeepSeek or the sender, so subscriptions get real logos.
         val sites = all.sortedByDescending { it.date }.filter { it.domain != null }.groupBy { merchantKey(it.merchant) }.mapValues { it.value.first().domain }
-        val found = SubscriptionFinder.find(all)
-        found.filter { merchantKey(it.merchant) !in known }.forEach { f ->
-            money.saveSubscription(
-                com.chanuka.tally.data.db.SubscriptionEntity(
-                    name = f.merchant, domain = sites[merchantKey(f.merchant)], category = f.category.name, amount = f.amount, currency = "QAR",
-                    cycle = f.cycle, nextRenewalEpochDay = f.nextRenewal.toEpochDay(), active = true, autoDetected = true,
-                ),
-            )
+        // Each side finds its own: a company tool paid every month is a company subscription.
+        for (b in Book.entries) {
+            SubscriptionFinder.find(all.filter { it.book == b }).filter { merchantKey(it.merchant) !in known }.forEach { f ->
+                money.saveSubscription(
+                    com.chanuka.tally.data.db.SubscriptionEntity(
+                        name = f.merchant, domain = sites[merchantKey(f.merchant)], category = f.category.name, amount = f.amount, currency = "QAR",
+                        cycle = f.cycle, nextRenewalEpochDay = f.nextRenewal.toEpochDay(), active = true, autoDetected = true,
+                        company = b == Book.Company,
+                    ),
+                )
+            }
         }
         // Keep renewal dates moving forward, and give subscriptions without a website the one their payments show.
         val today = LocalDate.now()
@@ -823,6 +1050,17 @@ class TallyRepository private constructor(private val context: Context) {
 
     companion object {
         private const val KEY_CONNECTED = "gmail_connected"
+        private const val KEY_BOOK = "book"
+        private const val KEY_COMPANY_NAME = "company_name"
+        private const val KEY_COMPANY_CURRENCY = "company_currency"
+        private const val KEY_COMPANY_REG = "company_registration"
+        private const val KEY_COMPANY_MERCHANTS = "company_merchants"
+        private const val KEY_RECONCILED = "moves_reconciled_id"
+        /** Company budgets are saved under this before the category's name. */
+        const val COMPANY_BUDGET = "c:"
+        /** Marks received or sent money you already answered about, so Tally doesn't ask again. */
+        private const val DECIDED = "\u200B"
+        private const val WEEK = "week:"
         private const val KEY_LAST_SYNC = "gmail_last_sync"
         private const val KEY_PACE = "gmail_pace_ms"
         private const val KEY_PACE_NOTE = "gmail_pace_note"

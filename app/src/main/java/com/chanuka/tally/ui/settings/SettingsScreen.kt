@@ -80,6 +80,33 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             snackbar.showSnackbar(if (ok) "Exported ${tally.purchases.size} purchases" else "Couldn't save the file")
         }
     }
+    // The monthly report for the side you're on: Excel or PDF, for the month you pick.
+    var reportMonth by remember { mutableStateOf(java.time.YearMonth.now()) }
+    suspend fun report(): com.chanuka.tally.data.export.MonthReport {
+        val per = com.chanuka.tally.domain.Currency.toQar(1.0, p.mainCurrency, tally.rates)
+        val name = if (tally.isCompany) tally.company.shownName else "Personal"
+        return com.chanuka.tally.data.export.MonthReport(
+            name, reportMonth, tally.purchases, tally.moves, tally.budgets, p.mainCurrency, per,
+            if (tally.isCompany && tally.company.registration.isNotBlank()) "Reg. ${tally.company.registration}" else "",
+        )
+    }
+    fun saveTo(uri: android.net.Uri?, pdf: Boolean) {
+        if (uri == null) return
+        scope.launch {
+            val r = report()
+            val ok = runCatching {
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { if (pdf) com.chanuka.tally.data.export.PdfReport.write(r) else r.xlsx() }
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no file")
+            }.isSuccess
+            snackbar.showSnackbar(if (ok) "Saved the ${r.monthName} report" else "Couldn't save the file")
+        }
+    }
+    val reportXlsx = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ) { saveTo(it, pdf = false) }
+    val reportPdf = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { saveTo(it, pdf = true) }
     val aiText = when (val ai = tally.ai) {
         com.chanuka.tally.data.AiState.NoKey -> "Not set · tap to add"
         com.chanuka.tally.data.AiState.Ready -> "Saved, encrypted on this phone"
@@ -115,6 +142,12 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             }
         }
         item {
+            Group(if (tally.isCompany) tally.company.shownName else "Company", 2) {
+                Row(com.chanuka.tally.ui.theme.Lucide.Building2, "Company details", tally.company.name.ifBlank { "Name, currency and registration" }, onClick = { sheet = "company" })
+                Row(com.chanuka.tally.ui.theme.Lucide.ReceiptText, "Bills", if (tally.bills.isEmpty()) "Get reminded before a bill is due" else "${tally.bills.size} on this side", onClick = { sheet = "bills" })
+            }
+        }
+        item {
             Group("Smart features", 2) {
                 Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Help with unsure matches", "DeepSeek checks before asking you", checked = p.smartMatch) { v -> set { it.copy(smartMatch = v) } }
                 Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly summary", "A short note in plain words", checked = p.monthlySummary) { v -> set { it.copy(monthlySummary = v) } }
@@ -123,7 +156,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         item {
             Group("Money", 3) {
                 Row(com.chanuka.tally.ui.theme.Lucide.ChartPie, "Budgets", if (tally.budgets.isEmpty()) "None yet" else "${tally.budgets.size} categories", onClick = { sheet = "budgets" })
-                Row(com.chanuka.tally.ui.theme.Lucide.Tag, "Categories", if (tally.categories.isEmpty()) "8 built in · add your own" else "8 built in · ${tally.categories.size} of yours", onClick = { sheet = "categories" })
+                Row(com.chanuka.tally.ui.theme.Lucide.Tag, "Categories", if (tally.categories.isEmpty()) "${com.chanuka.tally.domain.Category.builtIn.size} built in · add your own" else "${com.chanuka.tally.domain.Category.builtIn.size} built in · ${tally.categories.size} of yours", onClick = { sheet = "categories" })
                 Row(com.chanuka.tally.ui.theme.Lucide.CircleDollarSign, "Show amounts in", p.mainCurrency, onClick = { sheet = "currency" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Target, "Savings goal", tally.goal?.let { "${it.name} · ${com.chanuka.tally.ui.components.shown(it.target)}" } ?: "None yet", onClick = { sheet = "goal" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Coins, "Currencies", "Daily rates for QAR, USD, LKR, AED", onClick = { sheet = "rates" })
@@ -156,6 +189,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 }
                 Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Sheet, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
+                Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly report", "Excel or PDF, for ${if (tally.isCompany) tally.company.shownName else "your personal side"}", onClick = { sheet = "report" })
             }
         }
         item {
@@ -183,6 +217,19 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
             )
         }
     }
+    if (sheet == "report") com.chanuka.tally.ui.components.TallySheet({ sheet = null }, title = "Monthly report",
+        subtitle = "Totals, categories against budgets, top places, every payment and money received, for ${if (tally.isCompany) tally.company.shownName else "your personal side"}.") {
+        com.chanuka.tally.ui.components.PeriodSelector(
+            com.chanuka.tally.ui.components.Period(reportMonth), java.time.YearMonth.now(), { reportMonth = it.month }, allowYear = false,
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
+        val file = "Tally ${if (tally.isCompany) tally.company.shownName else "Personal"} ${reportMonth}"
+        com.chanuka.tally.ui.components.PrimaryButton("Save as PDF", { sheet = null; reportPdf.launch("$file.pdf") }, Modifier.fillMaxWidth())
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+        com.chanuka.tally.ui.components.SecondaryButton("Save as Excel", { sheet = null; reportXlsx.launch("$file.xlsx") }, Modifier.fillMaxWidth())
+    }
+    if (sheet == "company") com.chanuka.tally.ui.sheets.CompanySettingsSheet { sheet = null }
+    if (sheet == "bills") BillsListSheet { sheet = null }
     SettingsSheets(sheet) { sheet = null }
 }
 
@@ -284,5 +331,26 @@ private fun GroupScope.Row(
             trailing = if (checked != null) ({ com.chanuka.tally.ui.components.TallyToggle(checked, onChecked) }) else null,
             onClick = { if (checked != null) onChecked(!checked) else onClick() },
         )
+    }
+}
+
+/** The bills of the side you're on, with Add. */
+@Composable
+private fun BillsListSheet(onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    var edit by remember { mutableStateOf<Any?>(null) }
+    com.chanuka.tally.ui.components.TallySheet(onDismiss, title = "Bills", subtitle = "Tally reminds you before each one is due.") {
+        tally.bills.forEach { b ->
+            com.chanuka.tally.ui.components.ListRow(
+                b.name, subtitle = "Due ${b.due.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))} · ${b.repeat.lowercase()}",
+                value = "${b.currency} ${com.chanuka.tally.ui.components.exact(b.amount)}", onClick = { edit = b },
+            )
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
+        com.chanuka.tally.ui.components.PrimaryButton("Add a bill", { edit = "new" }, Modifier.fillMaxWidth())
+    }
+    when (val e = edit) {
+        "new" -> com.chanuka.tally.ui.sheets.BillSheet(null) { edit = null }
+        is com.chanuka.tally.domain.Bill -> com.chanuka.tally.ui.sheets.BillSheet(e) { edit = null }
     }
 }

@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import com.chanuka.tally.ui.components.GlassBackground
@@ -106,8 +107,15 @@ val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun TallyApp() {
+fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val nav = rememberNavController()
+    // A notification can ask for a page (the Sunday summary opens the chat).
+    LaunchedEffect(openPage) {
+        if (openPage == "chat") {
+            nav.navigate(Tab.Chat.route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+            onOpened()
+        }
+    }
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val snackbar = remember { SnackbarHostState() }
@@ -124,7 +132,10 @@ fun TallyApp() {
     val gmail by repo.gmail.collectAsState()
     val ai by repo.ai.collectAsState()
     val prefs by repo.prefs.collectAsState()
-    val budgets by repo.budgets.collectAsState(initial = emptyMap())
+    val allBudgets by repo.allBudgets.collectAsState(initial = emptyMap())
+    val book by repo.book.collectAsState()
+    val company by repo.company.collectAsState()
+    val bills by repo.bills.collectAsState(initial = emptyList())
     val accounts by repo.accounts.collectAsState(initial = emptyList())
     val deposits by repo.deposits.collectAsState(initial = emptyList())
     val incomes by repo.incomes.collectAsState(initial = emptyList())
@@ -137,11 +148,12 @@ fun TallyApp() {
     // and the screens keep their last result until the new one is ready.
     val matched by androidx.compose.runtime.produceState(emptyList<com.chanuka.tally.domain.Purchase>() to emptyList<Pair<com.chanuka.tally.domain.Purchase, com.chanuka.tally.domain.Purchase>>(), stored, ignoredPairs) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val pending = com.chanuka.tally.domain.Matcher.pairs(stored, ignoredPairs)
+            val spent = stored.filter { it.kind == com.chanuka.tally.domain.MoveKind.Spend }
+            val pending = com.chanuka.tally.domain.Matcher.pairs(spent, ignoredPairs)
                 .filter { it.third == com.chanuka.tally.domain.Match.Maybe }
                 .map { it.first to it.second }
             val hidden = pending.mapTo(HashSet()) { it.first.id }
-            stored.filter { it.id !in hidden } to pending
+            spent.filter { it.id !in hidden } to pending
         }
     }
     // Ask once for permission to send notifications (Android 13 and newer), after Gmail is connected.
@@ -177,20 +189,27 @@ fun TallyApp() {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, gmail, ai, prefs, budgets, accounts, deposits, incomes, subscriptions, rates, goal, categories) {
+    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories) {
+        val companySide = book == com.chanuka.tally.domain.Book.Company
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
-            purchases = matched.first,
-            duplicates = matched.second,
+            purchases = matched.first.filter { it.company == companySide },
+            allPurchases = stored,
+            moves = stored.filter { it.kind != com.chanuka.tally.domain.MoveKind.Spend && it.company == companySide },
+            book = book,
+            company = company,
+            bills = bills.filter { it.company == companySide },
+            duplicates = matched.second.filter { it.first.company == companySide },
             gmail = gmail,
             ai = ai,
             prefs = prefs,
-            budgets = budgets,
-            accounts = accounts,
-            deposits = deposits,
-            incomes = incomes,
-            subscriptions = subscriptions,
-            goal = goal,
+            budgets = allBudgets[book].orEmpty(),
+            accounts = accounts.filter { it.company == companySide || (companySide.not() && it.kind == com.chanuka.tally.domain.AccountKind.Cash) },
+            deposits = if (companySide) emptyList() else deposits,
+            incomes = incomes.filter { it.company == companySide },
+            incomesAll = incomes,
+            subscriptions = subscriptions.filter { it.company == companySide },
+            goal = if (companySide) null else goal,
             categories = categories,
             rates = rates,
             repo = repo,
@@ -207,10 +226,22 @@ fun TallyApp() {
             GlassBackground()
             val reduce = com.chanuka.tally.ui.theme.LocalReduceMotion.current
             val tabRoutes = Tab.entries.map { it.route }
+            // Changing between Personal and Company dips the page and brings the other side up.
+            val sideFade = remember { androidx.compose.animation.core.Animatable(1f) }
+            // The layer exists only while the fade plays, so the screens draw straight to the window the rest of the time.
+            val fading by remember { androidx.compose.runtime.derivedStateOf { sideFade.value < 1f } }
+            var lastBook by remember { mutableStateOf(book) }
+            LaunchedEffect(book) {
+                if (book != lastBook && !reduce) {
+                    sideFade.snapTo(0.35f)
+                    sideFade.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+                }
+                lastBook = book
+            }
             NavHost(
                 navController = nav,
                 startDestination = Tab.Home.route,
-                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                modifier = Modifier.fillMaxSize().statusBarsPadding().let { m -> if (fading) m.graphicsLayer { alpha = sideFade.value; translationY = (1f - sideFade.value) * 18f } else m },
                 // Tabs cross-fade with a slight lift; pages like Accounts slide in from the side.
                 enterTransition = {
                     if (reduce) fadeIn(tween(0))
@@ -236,7 +267,13 @@ fun TallyApp() {
                     HomeScreen(
                         period = period,
                         onPeriod = { period = it },
-                        onSeeAll = { nav.navigate(Tab.Transactions.route) },
+                        onSeeAll = {
+                            nav.navigate(Tab.Transactions.route) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpen = { nav.navigate(it) },
                         onAccounts = { nav.navigate("accounts") },
                     )
                 } }
@@ -251,6 +288,8 @@ fun TallyApp() {
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
                 composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
+                composable("year") { ScreenEntrance { com.chanuka.tally.ui.home.YearScreen(year = period.month.year, onBack = { nav.popBackStack() }) } }
+                composable("places") { ScreenEntrance { com.chanuka.tally.ui.home.PlacesScreen(onBack = { nav.popBackStack() }) } }
                 composable("design") { DesignPreviewScreen(onBack = { nav.popBackStack() }) }
             }
           }
@@ -267,7 +306,11 @@ fun TallyApp() {
                         showAdd = route == Tab.Home.route,
                         onAdd = { addSheet = true },
                         onSelect = { tab ->
-                            nav.navigate(tab.route) {
+                            if (tab == Tab.Home) {
+                                // Home is where the app starts, so going back to it is a pop, never a new copy.
+                                // (Saving and restoring the start page's own state is what sometimes left the Home tab doing nothing.)
+                                if (!nav.popBackStack(Tab.Home.route, inclusive = false)) nav.navigate(Tab.Home.route) { launchSingleTop = true }
+                            } else nav.navigate(tab.route) {
                                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true

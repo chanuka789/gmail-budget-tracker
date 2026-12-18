@@ -72,7 +72,8 @@ jobs:
           TALLY_KEY_ALIAS: ${{ secrets.TALLY_KEY_ALIAS }}
           TALLY_KEY_PASSWORD: ${{ secrets.TALLY_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          # Maven Central sometimes answers "too many requests" while Gradle fetches the release checks; wait and try once more.
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease || { sleep 90; ./gradlew --no-daemon testDebugUnitTest assembleRelease; }
           cp app/build/outputs/apk/release/app-release.apk "Tally-${{ steps.version.outputs.name }}.apk"
 
       - name: Build debug APK (no signing key yet)

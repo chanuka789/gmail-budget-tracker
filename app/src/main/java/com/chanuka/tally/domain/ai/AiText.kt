@@ -24,8 +24,9 @@ object AiText {
         .take(4000)
 
     val receiptSystem get() = """
-        You read one email and decide if it records money the user just spent.
-        Reply with JSON only: {"is_receipt": bool, "merchant": string, "amount": number,
+        You read one email and decide if it records money the user just spent, received or moved.
+        Reply with JSON only: {"is_receipt": bool, "direction": "spent" | "received" | "sent" | "none",
+        "merchant": string, "amount": number, "fee": number or 0,
         "currency": ISO code like "QAR", "USD", "LKR", "AED", "EUR", "GBP", "SAR" or "INR",
         "category": one of ${Category.entries.joinToString("|") { it.label }},
         "is_subscription": bool, "is_atm_withdrawal": bool, "card_last4": string or "",
@@ -43,6 +44,11 @@ object AiText {
           ATM cash is Other.
         - is_subscription is true for a plan that renews by itself (monthly or yearly).
         - domain is the merchant's website, not the bank's or the payment company's. Leave it "" if unsure.
+        - direction "received" is money that came into the user's account (salary, a transfer arriving, a deposit);
+          then is_receipt is false and merchant is who sent it, or "Salary".
+        - direction "sent" is a bank transfer or remittance the user sent from their account; then is_receipt is false,
+          merchant is the bank, and fee is any transfer charge the email names.
+        - direction "none" is anything else, including offers, reminders of a payment still to come, and bills not yet paid.
         If you are not sure it is money spent, set is_receipt false.
     """.trimIndent()
 
@@ -59,7 +65,12 @@ object AiText {
 
     fun readReceipt(answer: String): AiReceipt? {
         val o = obj(answer) ?: return null
-        if (o.bool("is_receipt") != true) return null
+        val dir = when (o.str("direction")?.lowercase()) {
+            "received" -> com.chanuka.tally.domain.parse.Direction.Received
+            "sent" -> com.chanuka.tally.domain.parse.Direction.Sent
+            else -> com.chanuka.tally.domain.parse.Direction.Spent
+        }
+        if (o.bool("is_receipt") != true && dir == com.chanuka.tally.domain.parse.Direction.Spent) return null
         val amount = o["amount"]?.jsonPrimitive?.let { it.doubleOrNull ?: it.contentOrNull?.let(::numberIn) } ?: return null
         if (amount <= 0 || amount > 1_000_000) return null
         val code = o.str("currency")?.trim().orEmpty()
@@ -71,9 +82,11 @@ object AiText {
         return AiReceipt(
             ParsedReceipt(
                 merchant, amount, currency ?: "QAR", if (withdrawal) Category.Other else category,
-                cardLast4 = last4, isWithdrawal = withdrawal,
+                cardLast4 = last4, isWithdrawal = withdrawal && dir == com.chanuka.tally.domain.parse.Direction.Spent,
                 // A currency Tally doesn't know is kept, but marked for you to check.
                 confident = currency in Currency.supported,
+                direction = dir,
+                fee = o["fee"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0 && it < amount },
             ),
             isSubscription = o.bool("is_subscription") == true,
             domain = o.str("domain")?.trim()?.lowercase()?.removePrefix("https://")?.removePrefix("http://")?.removePrefix("www.")
@@ -82,7 +95,9 @@ object AiText {
     }
 
     /** True when DeepSeek clearly answered that the email isn't money spent. */
-    fun saysNotSpending(answer: String): Boolean = obj(answer)?.bool("is_receipt") == false
+    fun saysNotSpending(answer: String): Boolean = obj(answer)?.let { o ->
+        o.bool("is_receipt") == false && o.str("direction")?.lowercase().let { it == null || it == "none" || it == "spent" }
+    } == true
 
     /** "QAR 1,250.50" or "1250.5" as a number. */
     private fun numberIn(s: String): Double? = Regex("""\d[\d,]*(?:\.\d+)?""").find(s)?.value?.replace(",", "")?.toDoubleOrNull()

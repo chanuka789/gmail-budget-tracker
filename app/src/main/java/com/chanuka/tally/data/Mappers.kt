@@ -39,13 +39,17 @@ fun PurchaseEntity.toDomain() = Purchase(
     needsCheck = needsCheck,
     note = note,
     gmailId = sourceKey.removePrefix("gmail:").takeIf { sourceKey.startsWith("gmail:") },
+    kind = com.chanuka.tally.domain.MoveKind.of(kind),
+    company = company,
+    transferId = transferId,
+    incomeId = incomeId,
 )
 
 fun AccountEntity.toDomain() = Account(
     id, name, if (kind == "Cash") AccountKind.Cash else AccountKind.Bank, currency, openingBalance,
-    LocalDate.ofEpochDay(openingEpochDay), cardLast4,
+    LocalDate.ofEpochDay(openingEpochDay), cardLast4, company,
 )
-fun Account.toEntity() = AccountEntity(id, name, kind.name, currency, openingBalance, openingDate.toEpochDay(), cardLast4)
+fun Account.toEntity() = AccountEntity(id, name, kind.name, currency, openingBalance, openingDate.toEpochDay(), cardLast4, company)
 
 fun DepositEntity.toDomain() = Deposit(
     id, bank, currency, principal, ratePercent, LocalDate.ofEpochDay(startEpochDay), LocalDate.ofEpochDay(maturityEpochDay),
@@ -53,8 +57,11 @@ fun DepositEntity.toDomain() = Deposit(
 )
 fun Deposit.toEntity() = DepositEntity(id, bank, currency, principal, ratePercent, start.toEpochDay(), maturity.toEpochDay(), interestType.name)
 
-fun IncomeEntity.toDomain() = Income(id, name, amount, currency, payDay, accountId, LocalDate.ofEpochDay(startEpochDay), repeatsMonthly)
-fun Income.toEntity() = IncomeEntity(id, name, amount, currency, payDay, accountId, start.toEpochDay(), repeatsMonthly)
+fun IncomeEntity.toDomain() = Income(id, name, amount, currency, payDay, accountId, LocalDate.ofEpochDay(startEpochDay), repeatsMonthly, company)
+fun Income.toEntity() = IncomeEntity(id, name, amount, currency, payDay, accountId, start.toEpochDay(), repeatsMonthly, company)
+
+fun com.chanuka.tally.data.db.BillEntity.toDomain() = com.chanuka.tally.domain.Bill(id, name, amount, currency, LocalDate.ofEpochDay(dueEpochDay), repeat, remindDaysBefore, company)
+fun com.chanuka.tally.domain.Bill.toEntity() = com.chanuka.tally.data.db.BillEntity(id, name, amount, currency, due.toEpochDay(), repeat, remindDaysBefore, company)
 
 fun SubscriptionEntity.toDomain(rates: Map<String, Double>) = Subscription(
     name = name,
@@ -68,5 +75,6 @@ fun SubscriptionEntity.toDomain(rates: Map<String, Double>) = Subscription(
     currency = currency,
     active = active,
     autoDetected = autoDetected,
+    company = company,
 )
-fun Subscription.toEntity() = SubscriptionEntity(id, name, domain, category.name, amount, currency, cycle, nextRenewal.toEpochDay(), active, autoDetected)
+fun Subscription.toEntity() = SubscriptionEntity(id, name, domain, category.name, amount, currency, cycle, nextRenewal.toEpochDay(), active, autoDetected, company)

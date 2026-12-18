@@ -3,7 +3,7 @@
     <string name="widget_small_label">Tally total</string>
     <string name="widget_medium_label">Tally categories</string>
     <string name="widget_large_label">Tally latest</string>
-    <string name="widget_small_description">This month\'s spending</string>
+    <string name="widget_small_description">This month\'s spending and today\'s</string>
     <string name="widget_medium_description">This month\'s total and top categories</string>
     <string name="widget_large_description">This month\'s total and latest payments</string>
 </resources>

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -44,15 +45,33 @@ class FlowChecks {
 
     @After fun clean() { TallyDatabase.get(context).clearAllTables() }
 
-    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) =
-        rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) {
+        try { rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
+    }
+    /** What the screen shows, so a failed wait says where it got stuck. */
+    private fun screenText(): String = runCatching {
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
+            val out = mutableListOf<String>()
+            fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.forEach { out += it.text }
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }?.forEach { out += "[$it]" }
+                n.children.forEach { walk(it) }
+            }
+            walk(root); out
+        }.distinct().take(80).joinToString(" | ")
+    }.getOrDefault("?")
+
 
     private fun waitGone(m: SemanticsMatcher, ms: Long = 15_000) =
         rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
 
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
-        rule.onAllNodes(m and hasClickAction()).onFirst().performScrollToIfNeeded().performClick()
+        // Press it through its click action: a row scrolled just into view can sit under the floating dock,
+        // where a tap at its centre would land on a tab instead.
+        rule.onAllNodes(m and hasClickAction()).onFirst().performScrollToIfNeeded()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 

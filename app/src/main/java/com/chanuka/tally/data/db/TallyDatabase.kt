@@ -1,6 +1,7 @@
 package com.chanuka.tally.data.db
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -45,6 +46,14 @@ data class PurchaseEntity(
     val note: String? = null,
     /** Emails and notifications joined into this purchase, e.g. "gmail:abc,notif:123". */
     val linkedKeys: String? = null,
+    /** "spend" for money spent, "in" for money received (salary, a transfer arriving), "out" for money sent to your own account. */
+    @ColumnInfo(defaultValue = "spend") val kind: String = "spend",
+    /** True when it belongs to the company side rather than your personal money. */
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
+    /** Both halves of a transfer to yourself share this number (the id of the sending row). */
+    val transferId: Long? = null,
+    /** The salary or income in Accounts that this received money is, so it isn't counted twice. */
+    val incomeId: Long? = null,
 )
 
 /** What the user taught Tally: this merchant always goes in this category. */
@@ -68,6 +77,7 @@ data class AccountEntity(
     val openingBalance: Double,
     val openingEpochDay: Long,
     val cardLast4: String? = null,
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
 )
 
 @kotlinx.serialization.Serializable
@@ -96,6 +106,7 @@ data class IncomeEntity(
     val accountId: Long?,
     val startEpochDay: Long,
     val repeatsMonthly: Boolean,
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
 )
 
 @kotlinx.serialization.Serializable
@@ -112,6 +123,24 @@ data class SubscriptionEntity(
     val nextRenewalEpochDay: Long,
     val active: Boolean = true,
     val autoDetected: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
+)
+
+/** A bill you pay yourself (rent, electricity, a loan): Tally reminds you before it's due. */
+@kotlinx.serialization.Serializable
+@Entity(tableName = "bills")
+data class BillEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val amount: Double,
+    val currency: String,
+    /** The next day it's due. */
+    val dueEpochDay: Long,
+    /** "Monthly", "Yearly" or "Once". */
+    val repeat: String,
+    /** How many days before the due day the reminder comes. */
+    val remindDaysBefore: Int,
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
 )
 
 @kotlinx.serialization.Serializable
@@ -165,6 +194,21 @@ interface PurchaseDao {
 
     @Query("DELETE FROM purchases")
     suspend fun clear()
+
+    @Query("UPDATE purchases SET company = :company WHERE id = :id")
+    suspend fun setCompany(id: Long, company: Boolean)
+
+    @Query("UPDATE purchases SET note = :note WHERE id = :id")
+    suspend fun setNote(id: Long, note: String?)
+
+    @Query("UPDATE purchases SET company = :company WHERE LOWER(merchant) = LOWER(:merchant) AND kind = 'spend'")
+    suspend fun setCompanyForMerchant(merchant: String, company: Boolean): Int
+
+    @Query("UPDATE purchases SET company = :company WHERE accountId = :accountId")
+    suspend fun setCompanyForAccount(accountId: Long, company: Boolean)
+
+    @Query("SELECT * FROM purchases WHERE kind != 'spend' ORDER BY epochDay DESC")
+    suspend fun moves(): List<PurchaseEntity>
 }
 
 @Dao
@@ -214,6 +258,11 @@ interface MoneyDao {
     @Insert suspend fun putIncomes(l: List<IncomeEntity>)
     @Insert suspend fun putSubscriptions(l: List<SubscriptionEntity>)
     @Insert suspend fun putSummaries(l: List<SummaryEntity>)
+    @Query("SELECT * FROM bills ORDER BY dueEpochDay") fun observeBills(): Flow<List<BillEntity>>
+    @Query("SELECT * FROM bills") suspend fun bills(): List<BillEntity>
+    @Upsert suspend fun saveBill(b: BillEntity): Long
+    @Delete suspend fun deleteBill(b: BillEntity)
+    @Insert suspend fun putBills(l: List<BillEntity>)
     @Query("SELECT * FROM summaries WHERE monthKey = :key") suspend fun summaryOf(key: String): SummaryEntity?
     @Upsert suspend fun saveSummary(s: SummaryEntity)
 }
@@ -222,8 +271,9 @@ interface MoneyDao {
     entities = [
         PurchaseEntity::class, MerchantRuleEntity::class, BudgetEntity::class, AccountEntity::class,
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
+        BillEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -248,10 +298,24 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds personal and company, money received and transfers, and bills. Every saved row stays as it was (personal, spent). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `kind` TEXT NOT NULL DEFAULT 'spend'")
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `company` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `transferId` INTEGER")
+                db.execSQL("ALTER TABLE `purchases` ADD COLUMN `incomeId` INTEGER")
+                db.execSQL("ALTER TABLE `accounts` ADD COLUMN `company` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `incomes` ADD COLUMN `company` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `company` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `bills` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `amount` REAL NOT NULL, `currency` TEXT NOT NULL, `dueEpochDay` INTEGER NOT NULL, `repeat` TEXT NOT NULL, `remindDaysBefore` INTEGER NOT NULL, `company` INTEGER NOT NULL DEFAULT 0)")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { instance = it }
         }
     }

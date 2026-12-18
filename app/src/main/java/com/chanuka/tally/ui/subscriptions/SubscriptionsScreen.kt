@@ -68,12 +68,13 @@ fun SubscriptionsScreen() {
     ) {
         item {
             ScreenTitle("Subscriptions", modifier = Modifier.enterOnce(0)) {
+                com.chanuka.tally.ui.components.SideChip()
                 CircleButton(Lucide.Plus, "Add a subscription", { adding = true })
             }
         }
         item {
             HeroCard(Modifier.enterOnce(1)) {
-                Text("Monthly cost in QAR", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
+                Text("Monthly cost in ${com.chanuka.tally.domain.Display.currency}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
                 AmountText(monthly, Modifier.padding(top = 2.dp, bottom = 6.dp))
                 Text("${shown(monthly * 12)} per year", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
             }

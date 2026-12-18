@@ -8,5 +8,5 @@
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="3600000"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:previewLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/widget_preview_small"
     android:description="@string/widget_small_description" />

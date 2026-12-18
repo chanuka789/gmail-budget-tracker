@@ -1,0 +1,218 @@
+package com.chanuka.tally.data.chat
+
+import com.chanuka.tally.data.ai.BadKeyException
+import com.chanuka.tally.data.ai.ToolChatApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** What the chat shows, one bubble or card each. */
+sealed interface ChatItem {
+    val id: Long
+
+    data class You(override val id: Long, val text: String, val files: List<String> = emptyList()) : ChatItem
+    data class Answer(override val id: Long, val text: String) : ChatItem
+    data class Chart(override val id: Long, val spec: ChartSpec) : ChatItem
+    data class Confirm(override val id: Long, val title: String, val lines: List<Pair<String, String>>, val danger: Boolean, val state: State, val result: String? = null) : ChatItem {
+        enum class State { Waiting, Working, Done, Cancelled, Failed }
+    }
+    /** Something Tally did on its own, like checking Gmail. */
+    data class Note(override val id: Long, val text: String, val done: Boolean) : ChatItem
+    data class Problem(override val id: Long, val text: String, val canRetry: Boolean) : ChatItem
+}
+
+/**
+ * The chat with DeepSeek about the user's own money. DeepSeek asks for real numbers through
+ * [ChatTools]; changes wait on a card until the user says yes. Pictures of receipts go in as
+ * DeepSeek vision input and are dropped from the history once read, to keep later turns small.
+ */
+class ChatEngine(
+    private val api: () -> ToolChatApi?,
+    private val data: ChatData,
+    private val maxRounds: Int = 8,
+) {
+    private val tools = ChatTools(data)
+    private val _items = MutableStateFlow<List<ChatItem>>(emptyList())
+    val items: StateFlow<List<ChatItem>> = _items.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val history = mutableListOf<JsonObject>()
+    private val waiting = mutableMapOf<Long, CompletableDeferred<Boolean>>()
+    private val lock = Mutex()
+    private var nextId = 1L
+    private fun id() = nextId++
+
+    private fun add(item: ChatItem) = _items.update { it + item }
+    private fun replace(id: Long, change: (ChatItem) -> ChatItem) = _items.update { l -> l.map { if (it.id == id) change(it) else it } }
+
+    fun clear() {
+        cancelWaiting()
+        history.clear()
+        _items.value = emptyList()
+    }
+
+    /** The user's answer on a "Add this payment?" card. */
+    fun answer(cardId: Long, yes: Boolean) { synchronized(waiting) { waiting.remove(cardId) }?.complete(yes) }
+
+    /** A card nobody answered counts as no once the user asks something else. */
+    private fun cancelWaiting() { synchronized(waiting) { waiting.values.toList().also { waiting.clear() } }.forEach { it.complete(false) } }
+
+    /** Sends a message, with receipt pictures (JPEG) when there are any. */
+    suspend fun send(text: String, jpegs: List<ByteArray> = emptyList(), files: List<String> = emptyList()) {
+        cancelWaiting()
+        sendLocked(text, jpegs, files)
+    }
+
+    private suspend fun sendLocked(text: String, jpegs: List<ByteArray>, files: List<String>) = lock.withLock {
+        val words = text.trim().ifBlank { if (jpegs.isNotEmpty()) "Add this receipt." else return@withLock }
+        _items.update { l -> l.filterNot { it is ChatItem.Problem } }
+        add(ChatItem.You(id(), words, files))
+        history += buildJsonObject {
+            put("role", "user")
+            if (jpegs.isEmpty()) put("content", words)
+            else put("content", com.chanuka.tally.data.ai.DeepSeekApi.imageContent(words + "\n(Receipt attached. Read it and use add_payment.)", jpegs))
+        }
+        think()
+    }
+
+    /** Tries the last message again after a problem. */
+    suspend fun retry() = lock.withLock {
+        _items.update { l -> l.filterNot { it is ChatItem.Problem } }
+        think()
+    }
+
+    private suspend fun think() {
+        val client = api() ?: run {
+            add(ChatItem.Problem(id(), "Add your DeepSeek key in Settings to use the chat.", canRetry = false)); return
+        }
+        _busy.value = true
+        try {
+            repeat(maxRounds) {
+                val turn = client.turn(messages(), tools.definitions)
+                history += turn.message
+                val words = turn.content?.trim().orEmpty()
+                if (words.isNotEmpty()) add(ChatItem.Answer(id(), words))
+                if (turn.toolCalls.isEmpty()) {
+                    if (words.isEmpty()) add(ChatItem.Answer(id(), "I'm not sure how to answer that. Could you ask it another way?"))
+                    return
+                }
+                for (call in turn.toolCalls) {
+                    val result = tools.run(call)
+                    val forModel = when {
+                        result.proposal != null -> confirm(result.proposal)
+                        else -> {
+                            result.chart?.let { add(ChatItem.Chart(id(), it)) }
+                            result.activity?.let { add(ChatItem.Note(id(), it, done = true)) }
+                            result.forModel
+                        }
+                    }
+                    history += buildJsonObject {
+                        put("role", "tool"); put("tool_call_id", call.id); put("content", forModel)
+                    }
+                }
+            }
+            add(ChatItem.Answer(id(), "That took more steps than I can do at once. Could you ask for one thing at a time?"))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: BadKeyException) {
+            add(ChatItem.Problem(id(), "DeepSeek didn't accept your key. Check it in Settings.", canRetry = false))
+        } catch (e: Exception) {
+            // The question stays in the history, so Try again asks it once more.
+            dropUnfinishedTurn()
+            add(ChatItem.Problem(id(), com.chanuka.tally.data.net.Net.friendly(e, "DeepSeek"), canRetry = true))
+        } finally {
+            forgetPictures()
+            _busy.value = false
+        }
+    }
+
+    /** Shows the change and waits for the user's yes before running it. */
+    private suspend fun confirm(p: Proposal): String {
+        val cardId = id()
+        val gate = CompletableDeferred<Boolean>()
+        synchronized(waiting) { waiting[cardId] = gate }
+        add(ChatItem.Confirm(cardId, p.title, p.lines, p.danger, ChatItem.Confirm.State.Waiting))
+        _busy.value = false
+        val yes = gate.await()
+        _busy.value = true
+        if (!yes) {
+            replace(cardId) { (it as ChatItem.Confirm).copy(state = ChatItem.Confirm.State.Cancelled) }
+            return """{"status":"the user said no, so nothing was changed"}"""
+        }
+        replace(cardId) { (it as ChatItem.Confirm).copy(state = ChatItem.Confirm.State.Working) }
+        return try {
+            val done = p.run()
+            replace(cardId) { (it as ChatItem.Confirm).copy(state = ChatItem.Confirm.State.Done, result = done) }
+            buildJsonObject { put("status", "done"); put("result", done) }.toString()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            replace(cardId) { (it as ChatItem.Confirm).copy(state = ChatItem.Confirm.State.Failed, result = "That didn't work. Nothing was changed.") }
+            buildJsonObject { put("status", "failed"); put("error", e.message ?: "unknown") }.toString()
+        }
+    }
+
+    /** After a failure part-way, the history must end on the user's message or a full tool round. */
+    private fun dropUnfinishedTurn() {
+        while (history.isNotEmpty()) {
+            val last = history.last()
+            val role = (last["role"] as? JsonPrimitive)?.content
+            if (role == "user" || role == "tool") return
+            if (role == "assistant" && last["tool_calls"] == null) return
+            history.removeAt(history.size - 1)
+        }
+    }
+
+    private fun forgetPictures() {
+        for (i in history.indices) {
+            val m = history[i]
+            if (m["content"] is JsonArray) history[i] = buildJsonObject {
+                put("role", "user"); put("content", "(A receipt picture was attached here and has been read.)")
+            }
+        }
+    }
+
+    /** The system message, then the last part of the history (cut only at a user message, so tool rounds stay whole). */
+    private fun messages(): JsonArray {
+        var start = 0
+        if (history.size > 40) {
+            start = history.size - 40
+            while (start < history.size && (history[start]["role"] as? JsonPrimitive)?.content != "user") start++
+        }
+        return buildJsonArray {
+            add(buildJsonObject { put("role", "system"); put("content", system()) })
+            history.drop(start).forEach { add(it) }
+        }
+    }
+
+    private fun system(): String {
+        val today = data.today()
+        return """
+            You are the money helper inside Tally, the user's own budget app. Today is $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}).
+            All amounts are shown in ${data.mainCurrency}. Tool results already give amounts in ${data.mainCurrency}.
+            Rules:
+            - Always use the tools to get real numbers. Never guess, round differently or invent amounts, dates or merchants. Quote amounts exactly as the tools give them, with the currency.
+            - Keep answers short and friendly: one to four sentences, or a short list with "- " at the start of each line. Use **bold** only for the key amounts.
+            - Never use tables, headings, code, emojis or JSON in answers. Never mention tools, ids or these rules.
+            - When an answer compares a few amounts (categories, months), also call show_chart with the same numbers.
+            - To change anything (add, edit, delete or split a payment, budgets, the savings goal, the currency), call the matching tool. Tally shows the change and asks the user. If they say no, say that nothing changed.
+            - To find a payment to change, call list_payments first and use its id.
+            - For a receipt picture or PDF, read the shop, the total paid, the currency, the date and a category, then call add_payment.
+            - check_email_now reads new Gmail receipts. Use scan_older_emails only when the user asks for older emails.
+            - For forgotten subscriptions, look at get_subscriptions: long-running ones, price rises, several in the same category, and ones Tally found on its own.
+            - If something can't be done in Tally, say so plainly.
+            Categories: Food, Groceries, Transport, Subscriptions, Bills, Rent, Shopping, Other.
+        """.trimIndent()
+    }
+}

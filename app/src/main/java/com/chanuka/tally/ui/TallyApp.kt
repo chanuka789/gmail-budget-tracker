@@ -78,7 +78,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.chanuka.tally.data.SampleData
 import com.chanuka.tally.ui.accounts.AccountsScreen
 import com.chanuka.tally.ui.components.Period
 import com.chanuka.tally.ui.components.TallySnackbarHost
@@ -164,23 +163,18 @@ fun TallyApp() {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) repo.sync() else repo.refreshRatesIfOld()
     }
-    // Sample data shows only before anything real exists, so the design can be seen on first open.
-    // Only your own data shows: sample data is for design previews, never the real app.
-    val sample = false
-    val userAccounts = accounts.any { it.kind != com.chanuka.tally.domain.AccountKind.Cash || it.openingBalance != 0.0 }
     val tally = TallyState(
         // While "Same payment?" waits, the notification copy is left out so the payment counts once.
-        purchases = if (sample) SampleData.purchases else stored.filter { p -> pending.none { it.first.id == p.id } },
+        purchases = stored.filter { p -> pending.none { it.first.id == p.id } },
         duplicates = pending,
-        isSample = sample,
         gmail = gmail,
         ai = ai,
         prefs = prefs,
-        budgets = if (sample && budgets.isEmpty()) SampleData.budgets else budgets,
-        accounts = if (sample && !userAccounts) SampleData.accounts else accounts,
-        deposits = if (sample && deposits.isEmpty()) SampleData.deposits else deposits,
-        incomes = if (sample && incomes.isEmpty()) SampleData.incomes else incomes,
-        subscriptions = if (sample && subscriptions.isEmpty()) SampleData.subscriptions else subscriptions,
+        budgets = budgets,
+        accounts = accounts,
+        deposits = deposits,
+        incomes = incomes,
+        subscriptions = subscriptions,
         rates = rates,
         repo = repo,
         connectGmail = connect,

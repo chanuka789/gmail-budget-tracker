@@ -58,6 +58,9 @@ import kotlinx.coroutines.launch
 
 private val ButtonShape = RoundedCornerShape(30.dp)
 
+/** Closes the pop-up it is used in, with the slide-down animation. Null outside a pop-up. */
+val LocalSheetClose = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** The design's main button: full pill, warm gradient, white text, soft glow. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
@@ -182,7 +185,7 @@ fun TallySheet(
                 }
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(bottom = 4.dp))
             }
-            content()
+            androidx.compose.runtime.CompositionLocalProvider(LocalSheetClose provides close) { content() }
         }
     }
 }

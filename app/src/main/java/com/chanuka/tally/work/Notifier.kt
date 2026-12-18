@@ -16,7 +16,7 @@ import com.chanuka.tally.R
 import com.chanuka.tally.data.Prefs
 import java.time.LocalTime
 
-/** Every notification Tally sends: same small icon, Crail accent, short title, one plain line. */
+/** Every notification Tally sends: same small icon, terracotta accent from the design, short title, one plain line. */
 object Notifier {
     enum class Kind(val channel: String, val label: String, val important: Boolean) {
         Purchase("purchases", "New purchases", false),
@@ -27,7 +27,7 @@ object Notifier {
         Problem("problems", "Needs your attention", true),
     }
 
-    private const val CRAIL = 0xFFC15F3C.toInt()
+    private const val CRAIL = 0xFFC05F3B.toInt()
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

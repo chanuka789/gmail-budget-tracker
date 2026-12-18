@@ -63,16 +63,16 @@ fun AddSpendSheet(onDismiss: () -> Unit) {
     TallySheet(onDismiss) {
         SheetTitle("Add a spend", "Cash comes out of your cash wallet.")
         TallyField(amount, { amount = it }, "Amount", number = true, hint = "0.00", error = amountError(amount, value))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         CurrencyChoices(currency) { currency = it }
         Spacer(Modifier.height(16.dp))
         FieldLabel("Category")
         CategoryChoices(category) { category = it }
         Spacer(Modifier.height(16.dp))
         TallyField(merchant, { merchant = it }, "Where (optional)", hint = "e.g. Karak stall")
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         DateLine("Date", date) { date = it }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         TallyField(note, { note = it }, "Note (optional)")
         if (bankAccounts.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
@@ -209,7 +209,7 @@ fun SplitCashSheet(w: Purchase, onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Add another part", { parts.add(Category.Transport to "") }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             if (left >= 0) "${formatQar(left)} stays in your cash wallet" else "That's ${formatQar(-left)} more than you took out",
             style = MaterialTheme.typography.bodyMedium,

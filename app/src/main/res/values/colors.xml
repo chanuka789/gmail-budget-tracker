@@ -5,4 +5,6 @@
     <color name="tally_pampas">#F4F3EE</color>
     <color name="tally_charcoal">#000000</color>
     <color name="ic_launcher_background">#C15F3C</color>
+    <color name="tally_page">#FAF7F3</color>
+    <color name="tally_night_page">#15110E</color>
 </resources>

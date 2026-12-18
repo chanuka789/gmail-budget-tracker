@@ -628,8 +628,12 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** The DeepSeek chat. It belongs to the app, so leaving the screen doesn't lose it. */
     val chat: com.chanuka.tally.data.chat.ChatEngine by lazy {
-        com.chanuka.tally.data.chat.ChatEngine({ secrets.get(SecretBox.DEEPSEEK_KEY)?.let { DeepSeekApi(it) } }, ChatSource())
+        com.chanuka.tally.data.chat.ChatEngine({ chatApiForTests ?: secrets.get(SecretBox.DEEPSEEK_KEY)?.let { DeepSeekApi(it) } }, ChatSource())
     }
+
+    /** Emulator tests answer the chat with DeepSeek's real answer format, without the internet. */
+    @Volatile internal var chatApiForTests: com.chanuka.tally.data.ai.ToolChatApi? = null
+    internal fun aiReadyForTests() { _ai.value = AiState.Ready }
 
     /** Runs a chat message in the app's own scope, so it finishes even if the screen closes. */
     fun chatSend(text: String, jpegs: List<ByteArray> = emptyList(), files: List<String> = emptyList()) { scope.launch { chat.send(text, jpegs, files) } }

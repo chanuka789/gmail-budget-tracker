@@ -116,8 +116,21 @@ class ChatChecks {
         isWithdrawal = false, needsCheck = false,
     )
 
-    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) =
-        rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(m: SemanticsMatcher, ms: Long = 15_000) {
+        try { rule.waitUntil(ms) { rule.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Never saw ${m.description}. Screen: ${screenText()}", e) }
+    }
+
+    private fun screenText(): String = runCatching {
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { root ->
+            val out = mutableListOf<String>()
+            fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+                n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.forEach { out += it.text }
+                n.children.forEach { walk(it) }
+            }
+            walk(root); out
+        }.distinct().take(60).joinToString(" | ")
+    }.getOrDefault("?")
 
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
@@ -247,6 +260,7 @@ class ChatChecks {
 
     @Test fun amountsCanBeShownInAnotherCurrency() {
         tab("Settings")
+        waitFor(hasText("Settings"))
         scrollTo(hasText("Show amounts in"))
         tap(hasText("Show amounts in"))
         tap(hasText("USD"))

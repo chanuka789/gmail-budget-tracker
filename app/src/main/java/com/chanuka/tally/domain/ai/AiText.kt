@@ -81,6 +81,9 @@ object AiText {
         )
     }
 
+    /** True when DeepSeek clearly answered that the email isn't money spent. */
+    fun saysNotSpending(answer: String): Boolean = obj(answer)?.bool("is_receipt") == false
+
     /** "QAR 1,250.50" or "1250.5" as a number. */
     private fun numberIn(s: String): Double? = Regex("""\d[\d,]*(?:\.\d+)?""").find(s)?.value?.replace(",", "")?.toDoubleOrNull()
 

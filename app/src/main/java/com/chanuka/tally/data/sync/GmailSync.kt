@@ -76,9 +76,12 @@ class GmailSync(
             if (ask) {
                 aiCalls++
                 try {
-                    val ai = assistant!!.readReceipt(email)
+                    val v = assistant!!.read(email)
+                    val ai = v.receipt
                     if (ai != null) { r = ai.receipt; domain = ai.domain }
-                    // DeepSeek says it isn't a receipt: keep only what a fixed reader was sure about.
+                    // DeepSeek says it isn't money spent (a refund, an offer, a code): it isn't counted.
+                    else if (v.notSpending) r = null
+                    // DeepSeek's answer couldn't be read: keep only what a fixed reader was sure about.
                     else if (r?.confident != true) r = null
                 } catch (_: BadKeyException) {
                     aiProblem = "DeepSeek didn't accept your key"

@@ -33,7 +33,18 @@ object ReceiptParsers {
     private val card = Regex("""(?i)(?:ending(?:\s+with|\s+in)?|card\s+no\.?|x{2,}|\*{2,}|•{2,})\s*(\d{4})\b""")
     private val atMerchant = Regex("""(?i)\bat\s+([A-Za-z0-9][A-Za-z0-9 &'.*\-/]{1,40}?)(?=\s+on\b|\s+for\b|\s*[.,;]|\s*\n|$)""")
     private val totalLine = Regex("""(?im)^\s*(?:total|amount charged|grand total|you paid|total paid)\b[^\n\d]{0,20}?(.+)$""")
-    private val receiptWords = Regex("""(?i)\b(receipt|invoice|payment|paid|order|purchase|subscription|renew|charged|transaction|card was used)\b""")
+    private val receiptWords = Regex("""(?i)\b(receipt|invoice|payment|paid|order|purchase|subscription|renew|charged|transaction|card was used|withdrawn|withdrawal)\b""")
+
+    /** Emails that mention money but aren't money spent: refunds, codes, statements, failed payments, offers. */
+    private val notSpendingText = Regex(
+        """(?i)(\brefunded\b|\brefund (?:of|is|has)\b|\byour refund\b|\bmoney back\b|\bone[- ]time password\b|\bOTP (?:is|for)\b|\bverification code is\b|\bamount due\b|\bminimum payment\b|\bpayment (?:has )?failed\b|\b(?:was|been) declined\b|\bcouldn'?t charge\b|\bcould not charge\b|\bunsuccessful\b|\bstatement is ready\b|\bhas shipped\b|\bout for delivery\b)""",
+    )
+    private val offerSubject = Regex("""(?i)(\d+\s?% off|\boffer\b|\bdeal\b|\bsale\b|\bpromo|\bvoucher|\bcoupon)""")
+
+    /** True when the email talks about money that wasn't spent, so it is never counted. */
+    fun notSpending(email: EmailIn): Boolean =
+        notSpendingText.containsMatchIn(email.subject + "\n" + email.text.take(3000)) ||
+            (offerSubject.containsMatchIn(email.subject) && totalLine.find(email.text) == null)
 
     /** First amount and currency in the text. */
     fun findAmount(text: String): Pair<Double, String>? {
@@ -118,6 +129,7 @@ object ReceiptParsers {
      * like a receipt is read loosely and marked not confident, for DeepSeek or you to check.
      */
     fun parse(email: EmailIn): ParsedReceipt? {
+        if (notSpending(email)) return null
         readers.firstOrNull { it.canRead(email) }?.let { return it.read(email) }
         if (!receiptWords.containsMatchIn(email.subject + "\n" + email.text)) return null
         val (amount, cur) = findTotal(email.text) ?: return null
@@ -130,7 +142,7 @@ object ReceiptParsers {
 
     /** True when the email talks about money spent, so it is worth asking DeepSeek. */
     fun looksLikeReceipt(email: EmailIn): Boolean =
-        receiptWords.containsMatchIn(email.subject + "\n" + email.text.take(3000)) && findAmount(email.text) != null
+        !notSpending(email) && receiptWords.containsMatchIn(email.subject + "\n" + email.text.take(3000)) && findAmount(email.text) != null
 
     fun senderName(from: String): String {
         val name = from.substringBefore("<").trim().trim('"')

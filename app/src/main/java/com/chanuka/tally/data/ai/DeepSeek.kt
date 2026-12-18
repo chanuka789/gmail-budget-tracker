@@ -61,8 +61,15 @@ class DeepSeekApi(private val key: String, private val http: OkHttpClient = shar
 
 /** The three jobs DeepSeek does for Tally. */
 class Assistant(private val api: ChatApi) {
-    suspend fun readReceipt(email: EmailIn): AiText.AiReceipt? =
-        AiText.readReceipt(api.ask(AiText.receiptSystem, AiText.receiptUser(email.from, email.subject, email.text)))
+    suspend fun readReceipt(email: EmailIn): AiText.AiReceipt? = read(email).receipt
+
+    /** DeepSeek's reading, and whether it clearly said the email isn't money spent. */
+    data class Verdict(val receipt: AiText.AiReceipt?, val notSpending: Boolean)
+
+    suspend fun read(email: EmailIn): Verdict {
+        val answer = api.ask(AiText.receiptSystem, AiText.receiptUser(email.from, email.subject, email.text))
+        return Verdict(AiText.readReceipt(answer), AiText.saysNotSpending(answer))
+    }
 
     suspend fun samePayment(a: String, amountA: Double, b: String, amountB: Double, hoursApart: Double): Boolean? =
         AiText.readMatch(api.ask(AiText.matchSystem, AiText.matchUser(a, amountA, b, amountB, hoursApart)))

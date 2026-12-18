@@ -133,14 +133,17 @@ class GmailSync(
         private val day = java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd")
 
         /** Wider than the daily check: any email in the range that talks about paying. */
+        /** Gmail tabs and folders that never hold receipts Tally needs. */
+        const val SKIP = "-category:promotions -category:social -in:spam -in:trash"
+
         fun rangeQuery(from: LocalDate, to: LocalDate): String =
-            "after:${from.format(day)} before:${to.plusDays(1).format(day)} " +
+            "after:${from.format(day)} before:${to.plusDays(1).format(day)} $SKIP " +
                 "(from:($SENDERS) OR receipt OR invoice OR payment OR paid OR order OR subscription OR charged OR transaction OR purchase OR \"card was used\")"
 
         fun query(lastSyncMillis: Long?): String {
             val window = if (lastSyncMillis == null) "newer_than:180d"
             else "after:${(lastSyncMillis / 1000) - 3 * 24 * 3600}"
-            return "$window (from:($SENDERS) OR subject:($WORDS))"
+            return "$window $SKIP (from:($SENDERS) OR subject:($WORDS))"
         }
     }
 }

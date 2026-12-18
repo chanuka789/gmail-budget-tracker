@@ -51,5 +51,10 @@ class GmailSyncTest {
         val q = GmailSync.query(1_000_000_000_000)
         assertTrue(q.startsWith("after:${1_000_000_000 - 259_200}"))
         assertTrue(GmailSync.query(null).startsWith("newer_than:180d"))
+        for (q2 in listOf(GmailSync.query(null), GmailSync.query(1_000_000_000_000),
+                GmailSync.rangeQuery(java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 2, 1)))) {
+            assertTrue(q2, q2.contains("-category:promotions") && q2.contains("-category:social"))
+            assertTrue(q2, q2.contains("-in:spam") && q2.contains("-in:trash"))
+        }
     }
 }

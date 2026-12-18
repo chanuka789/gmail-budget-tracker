@@ -105,6 +105,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                     }
                 })
                 Row(com.chanuka.tally.ui.theme.Lucide.KeyRound, "DeepSeek key", aiText, onClick = { sheet = "key" })
+                Row(com.chanuka.tally.ui.theme.Lucide.ShieldCheck, "Test DeepSeek", "Reads 14 made-up emails with your key, no Gmail needed", onClick = { sheet = "aitest" })
                 Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
@@ -183,6 +184,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
 private fun SettingsSheets(sheet: String?, close: () -> Unit) {
     when (sheet) {
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet(close)
+        "aitest" -> com.chanuka.tally.ui.sheets.DeepSeekTestSheet(close)
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet(close)
         "rates" -> com.chanuka.tally.ui.sheets.RatesSheet(close)
         "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)

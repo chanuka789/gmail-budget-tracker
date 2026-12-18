@@ -22,6 +22,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
+        env:
+          # Optional: with this repository secret set, the DeepSeek test also asks the real DeepSeek.
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
       # Artifact storage is shared across the whole GitHub account. If it is full,

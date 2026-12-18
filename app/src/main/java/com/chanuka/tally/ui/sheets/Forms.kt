@@ -44,6 +44,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import com.chanuka.tally.domain.Category
 import com.chanuka.tally.domain.Currency
@@ -82,7 +84,9 @@ fun TallyField(
             cursorBrush = SolidColor(c.ember),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else if (secret) KeyboardType.Password else KeyboardType.Text),
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            // The label is read out with the box, so screen readers (and the device tests) know which box it is.
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label },
             decorationBox = { inner ->
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(Tally.FieldShape).background(c.field)

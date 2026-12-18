@@ -166,6 +166,53 @@ fun DeepSeekKeySheet(onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * Settings > Test DeepSeek: sends Tally's made-up sample emails through your key, the same way a real receipt
+ * is read, and shows for each one whether DeepSeek read it right. Nothing from your inbox is used.
+ */
+@Composable
+fun DeepSeekTestSheet(onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val c = com.chanuka.tally.ui.theme.LocalTallyColors.current
+    val scope = rememberCoroutineScope()
+    val results = remember { androidx.compose.runtime.mutableStateListOf<com.chanuka.tally.data.TallyRepository.AiTestResult>() }
+    var running by remember { mutableStateOf(false) }
+    val total = com.chanuka.tally.domain.ai.SampleReceipts.all.size
+    TallySheet(onDismiss) {
+        SheetTitle("Test DeepSeek", "Tally sends $total made-up emails (receipts, a refund, a promotion and others) to DeepSeek with your key and checks each answer. Your Gmail isn't used.")
+        if (tally.ai is AiState.NoKey) {
+            TallyBanner("Add your DeepSeek key first", "Paste it under Settings > DeepSeek key, then come back here.", BannerKind.Info)
+        } else {
+            val right = results.count { it.problems.isEmpty() }
+            when {
+                running -> TallyBanner("Checking ${results.size + 1} of $total", "Each email takes a few seconds.", BannerKind.Info)
+                results.size == total && right == total -> TallyBanner("DeepSeek read all $total correctly", "Amounts, currencies, shops, categories, renewals and websites all matched.", BannerKind.Success)
+                results.isNotEmpty() -> TallyBanner("$right of ${results.size} read correctly", "The ones marked below were read differently from the right answer.", BannerKind.Warning)
+            }
+            Spacer(Modifier.height(12.dp))
+            results.forEach { r ->
+                val ok = r.problems.isEmpty()
+                com.chanuka.tally.ui.components.ListRow(
+                    r.sample.title,
+                    subtitle = if (ok) r.read else r.problems.joinToString("; "),
+                    subtitleColor = if (ok) null else c.dangerInk,
+                    leading = {
+                        com.chanuka.tally.ui.components.IconTile(if (ok) com.chanuka.tally.ui.theme.Lucide.CircleCheck else com.chanuka.tally.ui.theme.Lucide.X)
+                    },
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton(if (running) "Checking…" else if (results.isEmpty()) "Run the test" else "Run it again", {
+                results.clear(); running = true
+                scope.launch {
+                    tally.repo?.testDeepSeek { r -> results += r }
+                    running = false
+                }
+            }, Modifier.fillMaxWidth(), enabled = !running)
+        }
+    }
+}
+
 /** Move a purchase to another category, optionally for every purchase from that merchant. */
 @Composable
 fun ChangeCategorySheet(p: Purchase, onDismiss: () -> Unit) {

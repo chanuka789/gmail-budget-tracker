@@ -21,7 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.chanuka.tally.ui.theme.LocalTallyColors
-import coil3.compose.SubcomposeAsyncImage
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.chanuka.tally.domain.Category
 
 /**
@@ -90,14 +91,16 @@ fun MerchantLogo(merchant: String, category: Category, size: Dp = 40.dp, domain:
             .border(1.dp, if (c.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFEDE4DC), shape),
         contentAlignment = Alignment.Center,
     ) {
-        SubcomposeAsyncImage(
-            model = MerchantDomains.logoUrl(site),
+        // One light image node per logo (no sub-layout), with the letter shown until it arrives.
+        val painter = coil3.compose.rememberAsyncImagePainter(MerchantDomains.logoUrl(site))
+        val state by painter.state.collectAsState()
+        androidx.compose.foundation.Image(
+            painter = painter,
             contentDescription = merchant,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().padding(size * 0.16f).clip(RoundedCornerShape(size * 0.2f)),
-            loading = { Monogram(merchant, category, size) },
-            error = { Monogram(merchant, category, size) },
         )
+        if (state !is coil3.compose.AsyncImagePainter.State.Success) Monogram(merchant, category, size)
     }
 }
 

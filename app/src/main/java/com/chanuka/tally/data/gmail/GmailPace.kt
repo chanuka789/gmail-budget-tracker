@@ -45,7 +45,10 @@ suspend fun <T> withGmailRetry(
     block: suspend () -> T,
 ): T {
     val pauses = longArrayOf(5, 10, 20, 40, 60)
+    // A slow or dropped connection (often a VPN) gets three more tries before Tally reports it.
+    val netPauses = longArrayOf(3, 8, 15)
     var attempt = 0
+    var netAttempt = 0
     while (true) {
         try {
             return block()
@@ -55,6 +58,18 @@ suspend fun <T> withGmailRetry(
             onWait(secs)
             sleep(secs * 1000)
             attempt++
+        } catch (e: java.io.IOException) {
+            if (!isNetworkHiccup(e) || netAttempt >= netPauses.size) throw e
+            val secs = netPauses[netAttempt++]
+            onWait(secs)
+            sleep(secs * 1000)
         }
     }
 }
+
+/** Timeouts and dropped connections that usually work on a second try. */
+fun isNetworkHiccup(e: Throwable): Boolean =
+    e is java.net.SocketTimeoutException || e is java.net.ConnectException || e is java.net.NoRouteToHostException ||
+        e is java.net.UnknownHostException || e is javax.net.ssl.SSLHandshakeException ||
+        (e is java.io.InterruptedIOException && e.message?.contains("timeout", ignoreCase = true) == true) ||
+        e is java.net.SocketException

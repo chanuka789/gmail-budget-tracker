@@ -6,21 +6,20 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -53,40 +52,49 @@ fun Modifier.glass(shape: Shape, strong: Boolean = false, edge: Dp = 1.dp, eleva
         .border(edge, Brush.verticalGradient(listOf(c.cardEdge, c.cardEdge.copy(alpha = c.cardEdge.alpha * 0.55f))), shape)
 }
 
-/** Page behind every screen: warm off-white with three soft colour washes and a faint silk ribbon at the top. */
+/** Page behind every screen: warm off-white with three soft colour washes and a faint silk ribbon at the top.
+ * Everything here is drawn once into a picture and reused, so scrolling never redraws it. */
 @Composable
 fun GlassBackground(modifier: Modifier = Modifier) {
     val c = LocalTallyColors.current
-    BoxWithConstraints(modifier.fillMaxSize().background(c.page)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width; val h = size.height
-            drawRect(Brush.linearGradient(
-                if (c.isDark) listOf(c.page, c.page, c.page) else listOf(Color(0xFFFFFDFB), Color(0xFFF8F6F2), Color(0xFFFFFDFB)),
-                start = Offset.Zero, end = Offset(w, h),
-            ))
-            fun wash(cx: Float, cy: Float, rx: Float, ry: Float, color: Color) {
-                // Elliptical glow: a radial gradient squashed on one axis.
-                val sx = rx / ry
-                drawContext.canvas.save()
-                drawContext.canvas.translate(cx, cy)
-                drawContext.canvas.scale(sx, 1f)
-                drawCircle(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset.Zero, radius = ry), radius = ry, center = Offset.Zero)
-                drawContext.canvas.restore()
-            }
-            wash(w * 1.00f, h * 0.17f, w * 0.80f, h * 0.33f, c.glowA)
-            wash(w * -0.08f, h * 0.43f, w * 0.80f, h * 0.45f, c.glowB)
-            wash(w * 1.00f, h * 0.78f, w * 0.70f, h * 0.36f, c.glowC)
-        }
-        // The big blurred ribbon in the top right.
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = maxWidth * 0.15f, y = (-55).dp)
-                .requiredSize(maxWidth * 1.52f, 470.dp)
-                .graphicsLayer { rotationZ = -19f; alpha = 0.37f }
-                .blur(4.dp),
-        ) { SilkWave(Modifier.fillMaxSize(), animate = false) }
-    }
+    val stops = remember(c) { waveBrushColors(c).toTypedArray() }
+    Spacer(
+        modifier
+            .fillMaxSize()
+            .background(c.page)
+            .drawWithCache {
+                val w = size.width; val h = size.height
+                // A small picture, scaled up: soft like the design's blur, and cheap to draw.
+                val scale = 0.25f
+                val bw = (w * scale).toInt().coerceAtLeast(1); val bh = (h * scale).toInt().coerceAtLeast(1)
+                val picture = ImageBitmap(bw, bh)
+                val canvas = androidx.compose.ui.graphics.Canvas(picture)
+                CanvasDrawScope().draw(this, layoutDirection, canvas, Size(bw.toFloat(), bh.toFloat())) {
+                    val sw = size.width; val sh = size.height
+                    drawRect(Brush.linearGradient(
+                        if (c.isDark) listOf(c.page, c.page, c.page) else listOf(Color(0xFFFFFDFB), Color(0xFFF8F6F2), Color(0xFFFFFDFB)),
+                        start = Offset.Zero, end = Offset(sw, sh),
+                    ))
+                    fun wash(cx: Float, cy: Float, rx: Float, ry: Float, color: Color) {
+                        withTransform({ translate(cx, cy); scale(rx / ry, 1f, Offset.Zero) }) {
+                            drawCircle(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center = Offset.Zero, radius = ry), radius = ry, center = Offset.Zero)
+                        }
+                    }
+                    wash(sw * 1.00f, sh * 0.17f, sw * 0.80f, sh * 0.33f, c.glowA)
+                    wash(sw * -0.08f, sh * 0.43f, sw * 0.80f, sh * 0.45f, c.glowB)
+                    wash(sw * 1.00f, sh * 0.78f, sw * 0.70f, sh * 0.36f, c.glowC)
+                    // The big ribbon in the top right, tilted like the design.
+                    val rw = sw * 1.52f; val rh = 470.dp.toPx() * scale
+                    val left = sw - rw + sw * 0.15f; val top = -55.dp.toPx() * scale
+                    withTransform({ rotate(-19f, Offset(left + rw / 2, top + rh / 2)); translate(left, top) }) {
+                        drawSilk(Size(rw, rh), stops, alpha = 0.22f)
+                    }
+                }
+                onDrawBehind {
+                    drawImage(picture, dstSize = androidx.compose.ui.unit.IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Low)
+                }
+            },
+    )
 }
 
 /** Stops of the ribbon's colour, from the design. */
@@ -99,36 +107,46 @@ private fun waveBrushColors(c: TallyColors): List<Pair<Float, Color>> {
     )
 }
 
+/** The design's 150 thin curves on a 360 x 200 grid, stretched to [area]. */
+private fun DrawScope.drawSilk(area: Size, stops: Array<Pair<Float, Color>>, alpha: Float = 1f) {
+    val sx = area.width / 360f; val sy = area.height / 200f
+    val brush = Brush.linearGradient(*stops, start = Offset(0f, area.height), end = Offset(area.width, 0f))
+    val stroke = Stroke(width = 2.7f * ((sx + sy) / 2f))
+    val p = Path()
+    for (i in 0 until 150) {
+        val t = i / 149f
+        p.reset()
+        p.moveTo((54 + t * 106) * sx, 242 * sy)
+        p.cubicTo((128 + t * 68) * sx, (32 + 185 * t) * sy, (330 - 95 * t) * sx, (257 - 282 * t) * sy, (413 - 102 * t) * sx, -42 * sy)
+        drawPath(p, brush, alpha = alpha * (0.16f + 0.35f * sin(t * 10.0).pow(2.0).toFloat()), style = stroke)
+    }
+}
+
 /**
- * The silk ribbon from the design: 150 thin curves drawn on a 360 x 200 grid and stretched to fit.
- * It sways very slowly, unless the phone asks for less motion.
+ * The silk ribbon from the design, drawn once into a picture for its size.
+ * It sways very slowly by moving that picture only, unless the phone asks for less motion.
  */
 @Composable
 fun SilkWave(modifier: Modifier = Modifier, animate: Boolean = true) {
     val c = LocalTallyColors.current
     val reduce = LocalReduceMotion.current
-    val sway = if (animate && !reduce) {
-        val t = rememberInfiniteTransition(label = "silk")
-        t.animateFloat(0f, 1f, infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Reverse), label = "sway").value
-    } else 0.5f
     val stops = remember(c) { waveBrushColors(c).toTypedArray() }
-    Box(
+    val sway: State<Float>? = if (animate && !reduce) {
+        rememberInfiniteTransition(label = "silk")
+            .animateFloat(0f, 1f, infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Reverse), label = "sway")
+    } else null
+    Spacer(
         modifier
-            .graphicsLayer { translationX = (sway - 0.5f) * 18f; rotationZ = (sway - 0.5f) * 2f }
+            // Read only while drawing the layer: the sway never recomposes or repaints the curves.
+            .graphicsLayer {
+                val v = sway?.value ?: 0.5f
+                translationX = (v - 0.5f) * 18f; rotationZ = (v - 0.5f) * 2f
+            }
             .drawWithCache {
-                val sx = size.width / 360f; val sy = size.height / 200f
-                val curves = (0 until 150).map { i ->
-                    val t = i / 149f
-                    val p = Path().apply {
-                        moveTo((54 + t * 106) * sx, 242 * sy)
-                        cubicTo((128 + t * 68) * sx, (32 + 185 * t) * sy, (330 - 95 * t) * sx, (257 - 282 * t) * sy, (413 - 102 * t) * sx, -42 * sy)
-                    }
-                    p to (0.16f + 0.35f * sin(t * 10.0).pow(2.0).toFloat())
-                }
-                val brush = Brush.linearGradient(*stops, start = Offset(0f, size.height), end = Offset(size.width, 0f))
-                val stroke = Stroke(width = 2.7f * ((sx + sy) / 2f))
-                onDrawBehind { curves.forEach { (p, a) -> drawPath(p, brush, alpha = a, style = stroke) } }
+                val bw = size.width.toInt().coerceAtLeast(1); val bh = size.height.toInt().coerceAtLeast(1)
+                val picture = ImageBitmap(bw, bh)
+                CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(picture), size) { drawSilk(size, stops) }
+                onDrawBehind { drawImage(picture) }
             },
     )
 }
-

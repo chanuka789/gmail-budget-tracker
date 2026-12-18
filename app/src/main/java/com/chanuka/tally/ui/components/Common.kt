@@ -110,23 +110,39 @@ fun Category.inkColor(): Color {
 fun Modifier.pressable(enabled: Boolean = true, role: Role = Role.Button, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(180), label = "press")
-    graphicsLayer { scaleX = scale; scaleY = scale }
+    val scale = animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(180), label = "press")
+    // Read while drawing only, so a press never redraws the content inside.
+    graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
 }
 
 fun Modifier.pressable(onClick: () -> Unit): Modifier = pressable(true, Role.Button, onClick)
 
-/** Fade and rise in once, staggered by [index]. Skipped when the phone asks for less motion. */
+/** When the current screen opened. Rows that appear later, while scrolling, show at once. */
+val LocalScreenOpened = androidx.compose.runtime.staticCompositionLocalOf { 0L }
+
+/** Gives a screen its own opening time, so its first rows can fade in and later ones don't. */
+@Composable
+fun ScreenEntrance(content: @Composable () -> Unit) {
+    val opened = remember { android.os.SystemClock.uptimeMillis() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalScreenOpened provides opened, content = content)
+}
+
+/**
+ * Fade and rise in once, staggered by [index], only while the screen is opening.
+ * Skipped for rows scrolled into view later, and when the phone asks for less motion.
+ */
 fun Modifier.enterOnce(index: Int): Modifier = composed {
-    val reduce = LocalReduceMotion.current
+    val opened = LocalScreenOpened.current
+    val late = opened == 0L || android.os.SystemClock.uptimeMillis() - opened > 700
+    val reduce = LocalReduceMotion.current || late
     val progress = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (reduce) return@LaunchedEffect
-        delay(45L * index.coerceAtMost(8))
+        delay(40L * index.coerceAtMost(6))
         progress.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
     }
-    graphicsLayer {
+    if (reduce) this else graphicsLayer {
         alpha = progress.value
         translationY = (1f - progress.value) * 18.dp.toPx()
         val s = 0.985f + 0.015f * progress.value
@@ -275,6 +291,12 @@ fun ThinDivider(modifier: Modifier = Modifier) =
 /** Whole numbers with thousands commas, like 4,657. */
 fun money(v: Double): String = NumberFormat.getIntegerInstance(Locale.US).format(v.roundToLong())
 
+/** Exact amount for a single payment or balance: "258.67", or "65" when there are no cents. */
+fun exact(v: Double): String {
+    val cents = kotlin.math.round(v * 100) / 100
+    return if (cents % 1.0 == 0.0) money(cents) else String.format(Locale.US, "%,.2f", cents)
+}
+
 /**
  * The design's big amount: a small "QAR" then the number, which counts up when it first shows or changes.
  */
@@ -286,6 +308,8 @@ fun AmountText(
     size: TextUnit = 46.sp,
     color: Color = LocalTallyColors.current.ink,
     animate: Boolean = true,
+    /** Show cents once the count-up ends, for a single payment. */
+    cents: Boolean = false,
 ) {
     val reduce = LocalReduceMotion.current
     val anim = remember { Animatable(if (reduce || !animate) amount.toFloat() else 0f) }
@@ -297,7 +321,7 @@ fun AmountText(
         buildAnnotatedString {
             withStyle(SpanStyle(fontSize = (size.value * 0.46f).sp, letterSpacing = (-0.7).sp, fontWeight = androidx.compose.ui.text.font.FontWeight(600))) { append(currency) }
             append(" ")
-            append(money(anim.value.toDouble()))
+            append(if (cents && !anim.isRunning) exact(amount) else money(anim.value.toDouble()))
         },
         style = big, color = color, modifier = modifier,
     )

@@ -49,6 +49,7 @@ import com.chanuka.tally.ui.components.Tally
 import com.chanuka.tally.ui.components.ThinDivider
 import com.chanuka.tally.ui.components.enterOnce
 import com.chanuka.tally.ui.components.money
+import com.chanuka.tally.ui.components.exact
 import com.chanuka.tally.ui.components.pressable
 import com.chanuka.tally.ui.sheets.AccountSheet
 import com.chanuka.tally.ui.sheets.DepositSheet
@@ -69,7 +70,7 @@ fun AccountsScreen(onBack: () -> Unit) {
     val today = tally.today
     var sheet by remember { mutableStateOf<Any?>(null) }
     var hidden by rememberSaveable { mutableStateOf(false) }
-    fun amt(currency: String, v: Double) = if (hidden) "$currency ••••" else "$currency ${money(v)}"
+    fun amt(currency: String, v: Double) = if (hidden) "$currency ••••" else "$currency ${exact(v)}"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
@@ -110,7 +111,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                         a.name,
                         subtitle = when {
                             a.kind == AccountKind.Cash -> "Cash on hand"
-                            a.currency != "QAR" -> "≈ QAR ${if (hidden) "••••" else money(tally.inQar(bal, a.currency))}"
+                            a.currency != "QAR" -> "≈ QAR ${if (hidden) "••••" else exact(tally.inQar(bal, a.currency))}"
                             a.cardLast4 != null -> "•••• ${a.cardLast4}"
                             else -> "Since ${a.openingDate.format(dateFormat)}"
                         },
@@ -154,7 +155,7 @@ fun AccountsScreen(onBack: () -> Unit) {
                             subtitleColor = if (left in 0..7) c.warnInk else null,
                             leading = { IconTile(Lucide.Vault) },
                             value = amt(d.currency, d.principal + Money.interestTo(d, today)),
-                            valueSub = if (hidden) null else "${d.currency} ${money(Money.atMaturity(d))} at end",
+                            valueSub = if (hidden) null else "${d.currency} ${exact(Money.atMaturity(d))} at end",
                         )
                         Box(Modifier.padding(start = 53.dp, bottom = 12.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)).background(c.track)) {
                             Box(Modifier.fillMaxWidth(Money.progress(d, today)).height(5.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient(listOf(c.emberLight, c.ember))))

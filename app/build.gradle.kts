@@ -118,10 +118,18 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // Screen pictures run only when asked (-Pscreenshots), so everyday test runs stay quick.
 tasks.withType<Test>().configureEach {
     if (!project.hasProperty("screenshots")) exclude("**/screens/**")
+    // Show the whole reason when a test fails, so it can be fixed from the build log.
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        events("failed")
+        showStandardStreams = false
+    }
 }

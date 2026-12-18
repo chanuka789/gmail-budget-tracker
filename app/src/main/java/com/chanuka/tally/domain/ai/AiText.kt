@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 object AiText {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val longDigits = Regex("""\d[\d \-]{7,}\d""")
-    private val emails = Regex("""[\w.+-]+@[\w-]+\.[\w.]+""")
+    private val emails = Regex("""[\w.+-]+@([\w-]+\.[\w.]+)""")
 
     /** Card and account numbers and email addresses are hidden before anything is sent. */
     fun redact(text: String): String = text
@@ -24,32 +24,68 @@ object AiText {
         .take(4000)
 
     val receiptSystem = """
-        You read one email and decide if it is a receipt for money the user spent.
+        You read one email and decide if it records money the user just spent.
         Reply with JSON only: {"is_receipt": bool, "merchant": string, "amount": number,
-        "currency": "QAR"|"USD"|"LKR"|"AED", "category": one of ${Category.entries.joinToString("|") { it.name }},
-        "is_subscription": bool, "is_atm_withdrawal": bool, "domain": the merchant's website like "netflix.com" or ""}.
-        Use the final total actually charged, including tips. If unsure it is a receipt, set is_receipt false.
+        "currency": ISO code like "QAR", "USD", "LKR", "AED", "EUR", "GBP", "SAR" or "INR",
+        "category": one of ${Category.entries.joinToString("|") { it.name }},
+        "is_subscription": bool, "is_atm_withdrawal": bool, "card_last4": string or "",
+        "domain": the merchant's own website like "netflix.com", or ""}.
+        Rules:
+        - is_receipt is true only for money that left the user's account or card: a receipt, invoice that was paid,
+          card alert, bill payment, or cash taken out at an ATM.
+        - is_receipt is false for refunds, money received, promotions and discounts, one-time passwords,
+          statements or amounts due, delivery or shipping updates, failed or declined payments, and quotes.
+        - amount is the final total actually charged, including tips, delivery and fees, without the currency sign.
+        - merchant is the shop or service the user knows, short and in normal capitals, like "Talabat", "Uber",
+          "Netflix" or "Carrefour". For a card alert, use the place named in the alert.
+        - category: food delivery and restaurants are Food; supermarkets are Groceries; taxis, rides, fuel and parking
+          are Transport; phone, internet, electricity and water are Bills; streaming and app plans are Subscriptions;
+          ATM cash is Other.
+        - is_subscription is true for a plan that renews by itself (monthly or yearly).
+        - domain is the merchant's website, not the bank's or the payment company's. Leave it "" if unsure.
+        If you are not sure it is money spent, set is_receipt false.
     """.trimIndent()
 
-    fun receiptUser(from: String, subject: String, body: String) = "From: ${redact(from)}\nSubject: $subject\n\n${redact(body)}"
+    /** The sender's name and company domain stay (they name the shop and its website); every other address is hidden. */
+    fun receiptUser(from: String, subject: String, body: String) = "From: ${sender(from)}\nSubject: $subject\n\n${redact(body)}"
+
+    private fun sender(from: String): String {
+        val name = from.substringBefore("<").trim().trim('"')
+        val domain = emails.find(from)?.groupValues?.get(1)
+        return listOfNotNull(name.takeIf { it.isNotBlank() && !it.contains("@") }, domain?.let { "(sent from $it)" }).joinToString(" ").ifBlank { "unknown" }
+    }
 
     data class AiReceipt(val receipt: ParsedReceipt, val isSubscription: Boolean, val domain: String?)
 
     fun readReceipt(answer: String): AiReceipt? {
         val o = obj(answer) ?: return null
         if (o.bool("is_receipt") != true) return null
-        val amount = o["amount"]?.jsonPrimitive?.doubleOrNull ?: return null
+        val amount = o["amount"]?.jsonPrimitive?.let { it.doubleOrNull ?: it.contentOrNull?.let(::numberIn) } ?: return null
         if (amount <= 0 || amount > 1_000_000) return null
-        val currency = Currency.normalize(o.str("currency") ?: "QAR") ?: "QAR"
-        val category = Category.entries.firstOrNull { it.name.equals(o.str("category"), true) } ?: Category.Other
+        val code = o.str("currency")?.trim().orEmpty()
+        val currency = Currency.normalize(code.ifBlank { "QAR" })
+        val category = Category.entries.firstOrNull { it.name.equals(o.str("category")?.trim(), true) } ?: Category.Other
         val merchant = o.str("merchant")?.trim()?.take(40)?.ifBlank { null } ?: return null
         val withdrawal = o.bool("is_atm_withdrawal") == true
+        val last4 = o.str("card_last4")?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
         return AiReceipt(
-            ParsedReceipt(merchant, amount, currency, if (withdrawal) Category.Other else category, isWithdrawal = withdrawal, confident = true),
+            ParsedReceipt(
+                merchant, amount, currency ?: "QAR", if (withdrawal) Category.Other else category,
+                cardLast4 = last4, isWithdrawal = withdrawal,
+                // A currency Tally doesn't know is kept, but marked for you to check.
+                confident = currency in Currency.supported,
+            ),
             isSubscription = o.bool("is_subscription") == true,
-            domain = o.str("domain")?.trim()?.lowercase()?.takeIf { it.matches(Regex("""[a-z0-9.-]+\.[a-z]{2,}""")) },
+            domain = o.str("domain")?.trim()?.lowercase()?.removePrefix("https://")?.removePrefix("http://")?.removePrefix("www.")
+                ?.substringBefore('/')?.takeIf { it.matches(Regex("""[a-z0-9.-]+\.[a-z]{2,}""")) },
         )
     }
+
+    /** True when DeepSeek clearly answered that the email isn't money spent. */
+    fun saysNotSpending(answer: String): Boolean = obj(answer)?.bool("is_receipt") == false
+
+    /** "QAR 1,250.50" or "1250.5" as a number. */
+    private fun numberIn(s: String): Double? = Regex("""\d[\d,]*(?:\.\d+)?""").find(s)?.value?.replace(",", "")?.toDoubleOrNull()
 
     val matchSystem = """
         Two payment records may be the same payment: one from a phone notification, one from an email

@@ -135,6 +135,6 @@ class GmailClient(
     companion object {
         private const val BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
         private val json = Json { ignoreUnknownKeys = true }
-        private val shared by lazy { com.chanuka.tally.data.net.Net.client(60) }
+        private val shared by lazy { com.chanuka.tally.data.net.Net.client(90) }
     }
 }

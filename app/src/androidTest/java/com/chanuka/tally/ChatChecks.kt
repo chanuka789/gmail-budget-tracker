@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -182,11 +183,25 @@ class ChatChecks {
         assertTrue(bmp.height > 1700)
     }
 
+    private fun scrollTo(m: SemanticsMatcher) {
+        waitFor(androidx.compose.ui.test.hasScrollAction())
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollAction()).onFirst().performScrollToNode(m)
+        rule.waitForIdle()
+    }
+
     @Test fun homeShowsTheComparisonAndASavingsGoal() {
         tab("Home")
-        waitFor(hasText(" vs ", substring = true), 20_000)
-        tap(hasText("Set up") and hasClickAction())
-        waitFor(hasText("Savings goal"))
+        waitFor(hasText("Total spent"), 20_000)
+        scrollTo(hasText(" vs ", substring = true))
+        waitFor(hasText(" vs ", substring = true))
+        scrollTo(hasText("Pick an amount and a date", substring = true))
+        // The goal card's own "Set up" is the last one on Home (Budgets has one too).
+        rule.onAllNodes(hasText("Set up") and hasClickAction()).onLast().performClick()
+        waitFor(hasContentDescription("What it's for"))
+        rule.onAllNodes(hasContentDescription("Amount (QAR)")).onFirst().performTextInput("6000")
+        tap(hasText("Save goal"))
+        scrollTo(hasText("of QAR 6,000", substring = true))
+        waitFor(hasText("of QAR 6,000", substring = true))
     }
 
     @Test fun amountsCanBeShownInAnotherCurrency() {

@@ -158,6 +158,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 )
             }
             item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
+            item { com.chanuka.tally.ui.components.BackgroundCheck.Card(gmailLinked(tally.gmail)) }
             if (tally.movesToCheck.isNotEmpty()) {
                 item {
                     TallyBanner(

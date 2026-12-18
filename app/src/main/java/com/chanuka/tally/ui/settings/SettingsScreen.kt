@@ -134,6 +134,13 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
                     Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Disconnect Google", "Stop reading Gmail; your saved spending stays", onClick = { sheet = "disconnect" })
                 }
+                if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
+                    val bg = com.chanuka.tally.ui.components.BackgroundCheck.rememberHealth()
+                    Row(com.chanuka.tally.ui.theme.Lucide.RefreshCw, "Background checks",
+                        (if (bg.blocked) "Your phone may pause them. Tap to fix." else "Every 15 minutes, even when Tally is closed.") +
+                            (bg.lastCheckMillis?.let { " Last checked ${com.chanuka.tally.ui.components.BackgroundCheck.ago(it)}." } ?: ""),
+                        onClick = { com.chanuka.tally.ui.components.BackgroundCheck.fix(context) })
+                }
                 Row(com.chanuka.tally.ui.theme.Lucide.KeyRound, "DeepSeek key", aiText, onClick = { sheet = "key" })
                 Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
@@ -196,7 +203,9 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                             }).authenticate(com.chanuka.tally.MainActivity.promptInfo())
                     }
                 }
-                Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", if (p.backup) "On · daily, encrypted, last 7 kept" else "Off · tap to set up", onClick = { sheet = "backup" })
+                Row(com.chanuka.tally.ui.theme.Lucide.CloudUpload, "Google Drive backup", (com.chanuka.tally.data.backup.DriveBackup.lastBackupMillis(context)?.let { ms ->
+                    "Last " + java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm")) + " · "
+                } ?: "") + if (p.backup) "daily on" else "daily off", onClick = { sheet = "backup" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Sheet, "Export to Excel", "All purchases and monthly totals", onClick = { exportFile.launch("Tally ${java.time.LocalDate.now()}.xlsx") })
                 Row(com.chanuka.tally.ui.theme.Lucide.FileText, "Monthly report", "Excel or PDF, for ${if (tally.isCompany) tally.company.shownName else "your personal side"}", onClick = { sheet = "report" })
             }

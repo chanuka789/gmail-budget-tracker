@@ -66,6 +66,7 @@ data class PurchaseEntity(
  * A payment taken out of your totals, kept so it can come back in one tap and so its email is never read again:
  * one joined into another ("merged"), one you deleted ("deleted"), or one a "Never count" rule removed ("blocked").
  */
+@kotlinx.serialization.Serializable
 @Entity(tableName = "set_aside", indices = [Index("sourceKey")])
 data class SetAsideEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -268,6 +269,10 @@ interface PurchaseDao {
 
     @Query("SELECT * FROM email_blocks ORDER BY createdMillis DESC") fun observeBlocks(): Flow<List<EmailBlockEntity>>
     @Query("SELECT * FROM email_blocks") suspend fun blocks(): List<EmailBlockEntity>
+    @Query("SELECT * FROM set_aside") suspend fun allSetAside(): List<SetAsideEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSetAside(l: List<SetAsideEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putBlocks(l: List<EmailBlockEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putLessons(l: List<LessonEntity>)
     @Insert suspend fun addBlock(b: EmailBlockEntity): Long
     @Delete suspend fun removeBlock(b: EmailBlockEntity)
     @Query("SELECT * FROM lessons ORDER BY updatedMillis DESC") fun observeLessons(): Flow<List<LessonEntity>>

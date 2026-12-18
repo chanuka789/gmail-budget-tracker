@@ -348,4 +348,36 @@ class CleanupChecks {
         repo.afterNewPurchases()
         assertTrue(!one("c1").isWithdrawal)
     }
+
+    // ---- Backup and restore ----
+
+    @Test fun aBackupBringsBackEverything(): Unit = runBlocking {
+        db.purchases().insertAll(listOf(row("b1", "LuLu Hypermarket", 300.0, "LuLu", "Receipt"), row("b2", "Snoonu", 39.0, "Snoonu", "Receipt")))
+        repo.deletePurchase(one("b2"))
+        repo.neverCount(one("b1"))
+        db.purchases().insertAll(listOf(row("b3", "KEO CANTEEN", 18.0, "CBQ", "Card alert")))
+        repo.moveToBook(one("b3"), company = true)
+        context.getSharedPreferences("tally", android.content.Context.MODE_PRIVATE).edit().putString("company_name", "QSGS").commit()
+        val data = com.chanuka.tally.data.backup.DriveBackup.snapshot(context)
+        val sealed = com.chanuka.tally.data.backup.DriveBackup.seal(data, "test phrase 123")
+        // A wrong phrase says so in plain words.
+        val wrong = runCatching { com.chanuka.tally.data.backup.DriveBackup.open(sealed, "not the phrase") }.exceptionOrNull()
+        assertTrue(wrong is com.chanuka.tally.data.backup.WrongPhraseException)
+        // Onto an empty app.
+        db.clearAllTables()
+        context.getSharedPreferences("tally", android.content.Context.MODE_PRIVATE).edit().remove("company_name").commit()
+        assertTrue(!db.purchases().isKnown("gmail:b2"))
+        com.chanuka.tally.data.backup.DriveBackup.apply(context, com.chanuka.tally.data.backup.DriveBackup.open(sealed, "test phrase 123"))
+        assertEquals(data.purchases.size, rows().size)
+        assertEquals(data.setAside.size, db.purchases().allSetAside().size)
+        assertTrue(db.purchases().blocks().isNotEmpty())
+        assertTrue(db.purchases().lessons().any { it.company == true })
+        // A deleted payment stays deleted: its email is still known, so it isn't read again.
+        assertTrue(db.purchases().isKnown("gmail:b2"))
+        assertEquals("QSGS", context.getSharedPreferences("tally", android.content.Context.MODE_PRIVATE).getString("company_name", null))
+        // Over existing data: replaced, not added twice.
+        com.chanuka.tally.data.backup.DriveBackup.apply(context, com.chanuka.tally.data.backup.DriveBackup.open(sealed, "test phrase 123"))
+        assertEquals(data.purchases.size, rows().size)
+        assertEquals(data.purchases.count { it.kind == "spend" }, com.chanuka.tally.data.backup.DriveBackup.preview(data, 0).payments)
+    }
 }

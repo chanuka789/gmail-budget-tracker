@@ -68,8 +68,9 @@ fun GlassBackground(modifier: Modifier = Modifier) {
     val seconds = remember { androidx.compose.runtime.mutableFloatStateOf(17f) }
     if (!reduce) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
-            val start = androidx.compose.runtime.withFrameNanos { it }
-            while (true) androidx.compose.runtime.withFrameNanos { now -> seconds.floatValue = 17f + (now - start) / 1_000_000_000f }
+            // An "infinite animation" frame loop: tests and tools that pause endless animations can pause it too.
+            val start = androidx.compose.animation.core.withInfiniteAnimationFrameNanos { it }
+            while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now -> seconds.floatValue = 17f + (now - start) / 1_000_000_000f }
         }
     }
     val warm = if (c.isDark) Color(0xFFB85A33) else Color(0xFFF2A27E)

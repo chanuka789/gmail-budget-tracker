@@ -112,6 +112,15 @@ val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 @Composable
 fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val nav = rememberNavController()
+    // Debug builds only: says in the log which page opens and what asked for it, to find a stray jump between tabs.
+    val debuggable = (androidx.compose.ui.platform.LocalContext.current.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    if (debuggable) androidx.compose.runtime.DisposableEffect(nav) {
+        val l = androidx.navigation.NavController.OnDestinationChangedListener { _, d, _ ->
+            android.util.Log.i("TallyDebug", "page ${d.route} openPage=$openPage from " + Throwable().stackTrace.drop(1).take(25).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" })
+        }
+        nav.addOnDestinationChangedListener(l)
+        onDispose { nav.removeOnDestinationChangedListener(l) }
+    }
     // A notification can ask for a page (the Sunday summary opens the chat).
     LaunchedEffect(openPage) {
         if (openPage == "chat") {

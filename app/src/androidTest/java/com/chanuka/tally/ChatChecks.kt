@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -141,7 +142,9 @@ class ChatChecks {
 
     private fun tab(label: String) {
         waitFor(hasText(label))
-        rule.onAllNodes(hasText(label) and hasClickAction()).onLast().performClick()
+        // The tab's own click, not a touch at its centre: a snackbar or a closing sheet can sit over the dock for a moment.
+        rule.onAllNodes(hasText(label) and hasClickAction()).onLast()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
@@ -264,6 +267,7 @@ class ChatChecks {
         scrollTo(hasText("Show amounts in"))
         tap(hasText("Show amounts in"))
         tap(hasText("USD"))
+        waitFor(hasText("Show amounts in"))
         tab("Home")
         waitFor(hasText("USD", substring = true), 20_000)
     }

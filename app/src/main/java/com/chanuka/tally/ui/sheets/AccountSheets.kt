@@ -278,7 +278,7 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
                 name = name.trim(), category = category,
                 monthlyAmount = SubscriptionFinder.monthlyCost(Currency.toQar(v ?: 0.0, currency, tally.rates), cycle),
                 nextRenewal = next, cycle = cycle, id = existing?.id ?: 0,
-                domain = website.ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
+                domain = website.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/').ifBlank { null }, amount = v ?: 0.0, currency = currency, active = true,
                 autoDetected = existing?.autoDetected ?: false,
             )
             scope.launch { tally.repo?.saveSubscription(s) }

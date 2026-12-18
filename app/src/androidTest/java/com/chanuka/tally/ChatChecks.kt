@@ -146,7 +146,10 @@ class ChatChecks {
     private fun tap(m: SemanticsMatcher) {
         waitFor(m)
         // Buttons low in a pop-up can sit under the keyboard: scroll them into view first, as a person would.
-        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }.performClick()
+        // The node's own click, not a touch: a row scrolled to the bottom edge sits under the floating dock, so a touch there
+        // would press a dock tab instead.
+        rule.onAllNodes(m and hasClickAction()).onFirst().apply { runCatching { performScrollTo() } }
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 

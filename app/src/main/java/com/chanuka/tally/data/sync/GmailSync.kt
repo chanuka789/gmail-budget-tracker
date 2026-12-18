@@ -104,7 +104,7 @@ class GmailSync(
                 cardLast4 = found.cardLast4,
                 isWithdrawal = found.isWithdrawal,
                 needsCheck = !found.confident,
-                domain = domain,
+                domain = domain ?: ReceiptParsers.merchantSite(email.from, found.merchant),
             )
         }
         flush()

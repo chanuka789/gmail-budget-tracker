@@ -6,14 +6,14 @@ import java.time.YearMonth
 
 /** Muted, warm category colours that sit well beside Crail. */
 enum class Category(val label: String, val argb: Long) {
-    Food("Food", 0xFFD08A3E),
-    Groceries("Groceries", 0xFF7F9254),
-    Transport("Transport", 0xFF5F7E9E),
-    Subscriptions("Subscriptions", 0xFF8E6A9A),
-    Bills("Bills", 0xFF5E9A8C),
-    Rent("Rent", 0xFFA8714F),
-    Shopping("Shopping", 0xFFC77B8A),
-    Other("Other", 0xFF948D82),
+    Food("Food", 0xFFD08B40),
+    Groceries("Groceries", 0xFF869659),
+    Transport("Transport", 0xFF627F97),
+    Subscriptions("Subscriptions", 0xFF8F6B98),
+    Bills("Bills", 0xFF589A89),
+    Rent("Rent", 0xFFAA7452),
+    Shopping("Shopping", 0xFFC7798F),
+    Other("Other", 0xFF968F83),
 }
 
 enum class Source(val label: String) { Email("Email"), Notification("Notification"), Manual("Added by you") }

@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.chanuka.tally.ui.theme.LocalTallyColors
 import coil3.compose.SubcomposeAsyncImage
 import com.chanuka.tally.domain.Category
 
@@ -68,52 +70,51 @@ object MerchantDomains {
 }
 
 /**
- * Company logo in a white rounded tile. While it loads, or when there is no logo,
- * a monogram in the category colour is shown instead.
+ * Company logo in a white rounded tile, like the design. While it loads, or when there is no logo,
+ * the first letter shows in the category's tinted tile instead.
  */
 @Composable
-fun MerchantLogo(merchant: String, category: Category, size: Dp = 44.dp, domain: String? = null) {
-    val domain = domain ?: MerchantDomains.domainFor(merchant)
-    if (domain == null) {
+fun MerchantLogo(merchant: String, category: Category, size: Dp = 40.dp, domain: String? = null) {
+    val site = domain?.takeIf { it.isNotBlank() } ?: MerchantDomains.domainFor(merchant)
+    if (site == null) {
         Monogram(merchant, category, size)
         return
     }
+    val c = LocalTallyColors.current
+    val shape = RoundedCornerShape(size * 0.35f)
     Box(
         Modifier
             .size(size)
-            .clip(Tally.IconShape)
+            .clip(shape)
             .background(Color.White)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, Tally.IconShape),
+            .border(1.dp, if (c.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFEDE4DC), shape),
         contentAlignment = Alignment.Center,
     ) {
         SubcomposeAsyncImage(
-            model = MerchantDomains.logoUrl(domain),
+            model = MerchantDomains.logoUrl(site),
             contentDescription = merchant,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(size * 0.18f),
-            loading = { Monogram(merchant, category, size, inTile = true) },
-            error = { Monogram(merchant, category, size, inTile = true) },
+            modifier = Modifier.fillMaxSize().padding(size * 0.16f).clip(RoundedCornerShape(size * 0.2f)),
+            loading = { Monogram(merchant, category, size) },
+            error = { Monogram(merchant, category, size) },
         )
     }
 }
 
 @Composable
-private fun Monogram(merchant: String, category: Category, size: Dp, inTile: Boolean = false) {
+private fun Monogram(merchant: String, category: Category, size: Dp) {
     val letter = merchant.trim().firstOrNull { it.isLetter() }?.uppercase()
     Box(
-        Modifier
-            .size(size)
-            .clip(Tally.IconShape)
-            .background(category.color.copy(alpha = if (inTile) 0.10f else 0.14f)),
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.35f)).background(category.tileColor()),
         contentAlignment = Alignment.Center,
     ) {
         if (letter == null) {
-            Icon(category.icon, null, tint = category.color, modifier = Modifier.size(size * 0.5f))
+            Icon(category.icon, null, tint = category.inkColor(), modifier = Modifier.size(size * 0.5f))
         } else {
             Text(
                 letter,
-                color = category.color,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp),
+                color = category.inkColor(),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight(800), fontSize = (size.value * 0.45f).sp),
             )
         }
     }

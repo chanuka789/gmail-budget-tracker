@@ -446,21 +446,25 @@ class TallyRepository private constructor(private val context: Context) {
     private suspend fun detectSubscriptions() {
         val saved = money.subscriptions()
         val known = saved.map { merchantKey(it.name) }.toSet() + ignoredSubs()
-        val found = SubscriptionFinder.find(db.purchases().all().map { it.toDomain() })
+        val all = db.purchases().all().map { it.toDomain() }
+        // The newest website seen for each merchant, from DeepSeek or the sender, so subscriptions get real logos.
+        val sites = all.sortedByDescending { it.date }.filter { it.domain != null }.groupBy { merchantKey(it.merchant) }.mapValues { it.value.first().domain }
+        val found = SubscriptionFinder.find(all)
         found.filter { merchantKey(it.merchant) !in known }.forEach { f ->
             money.saveSubscription(
                 com.chanuka.tally.data.db.SubscriptionEntity(
-                    name = f.merchant, domain = null, category = f.category.name, amount = f.amount, currency = "QAR",
+                    name = f.merchant, domain = sites[merchantKey(f.merchant)], category = f.category.name, amount = f.amount, currency = "QAR",
                     cycle = f.cycle, nextRenewalEpochDay = f.nextRenewal.toEpochDay(), active = true, autoDetected = true,
                 ),
             )
         }
-        // Keep renewal dates moving forward for saved ones.
+        // Keep renewal dates moving forward, and give subscriptions without a website the one their payments show.
         val today = LocalDate.now()
-        saved.filter { it.active && LocalDate.ofEpochDay(it.nextRenewalEpochDay).isBefore(today) }.forEach { s ->
+        saved.forEach { s ->
             var d = LocalDate.ofEpochDay(s.nextRenewalEpochDay)
-            while (d.isBefore(today)) d = when (s.cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
-            money.saveSubscription(s.copy(nextRenewalEpochDay = d.toEpochDay()))
+            if (s.active) while (d.isBefore(today)) d = when (s.cycle) { "Weekly" -> d.plusWeeks(1); "Yearly" -> d.plusYears(1); else -> d.plusMonths(1) }
+            val site = s.domain?.takeIf { it.isNotBlank() } ?: sites[merchantKey(s.name)]
+            if (d.toEpochDay() != s.nextRenewalEpochDay || site != s.domain) money.saveSubscription(s.copy(nextRenewalEpochDay = d.toEpochDay(), domain = site))
         }
     }
 

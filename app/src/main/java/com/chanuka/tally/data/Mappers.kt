@@ -47,6 +47,7 @@ fun PurchaseEntity.toDomain() = Purchase(
     fromAddress = fromAddress,
     balanceAfter = balanceAfter,
     checkReason = checkReason,
+    smsEvidence = smsEvidence,
 )
 
 fun AccountEntity.toDomain() = Account(

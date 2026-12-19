@@ -127,6 +127,12 @@ object Duplicates {
         val minutes = abs(Duration.between(at(a), at(b)).toMinutes())
         val days = abs(a.date.toEpochDay() - b.date.toEpochDay())
         if (days > 3) return null
+        if (Source.SMS in a.sources || Source.SMS in b.sources) {
+            if (a.cardLast4 != null && b.cardLast4 != null && a.cardLast4 != b.cardLast4) return null
+            return if (minutes <= 30 && sameMoney(a, b) && sameShop(a, b))
+                Edge(a, b, Level.Maybe, minutes, "Similar payments close together, including a bank SMS", false)
+            else null
+        }
         val bankA = bankOf(a); val bankB = bankOf(b)
         val shop = sameShop(a, b)
         val money = sameMoney(a, b)

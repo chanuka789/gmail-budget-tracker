@@ -74,6 +74,7 @@ class GmailClient(
     private val accessToken: String,
     private val http: OkHttpClient = shared,
     private val pace: GmailPace = GmailPace.shared,
+    private val allowed: () -> Boolean = { true },
     /** Called when Gmail asks Tally to wait, with how many seconds. */
     private val onWait: (Long) -> Unit = {},
     /** Called when the wait is over and reading carries on. */
@@ -137,6 +138,7 @@ class GmailClient(
         withGmailRetry(onWait = { pace.slowDown(); onWait(it) }, onResume = onResume) { pace.call { getOnce(url) } }
 
     private suspend fun getOnce(url: String): JsonObject = withContext(Dispatchers.IO) {
+        if (!allowed()) throw kotlinx.coroutines.CancellationException("Email import paused")
         val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").build()
         http.newCall(req).execute().use { res ->
             if (res.code == 401) throw AuthExpiredException()

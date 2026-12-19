@@ -107,6 +107,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
     val current = YearMonth.from(today)
     val tally = LocalTally.current
     val c = LocalTallyColors.current
+    val mode = tally.repo?.imports?.mode?.collectAsState()?.value ?: com.chanuka.tally.work.ImportMode.Email
+    val email = mode == com.chanuka.tally.work.ImportMode.Email
     val all = tally.purchases
     val summary = remember(period, all) {
         if (period.wholeYear) summarizeYear(all, period.month.year) else summarize(all, period.month)
@@ -146,7 +148,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     val g = tally.gmail
                     // The crossed-out mail only means "not connected"; a failed check keeps the plain mail, in the warm colour.
                     val problem = g is GmailState.Error || g is GmailState.NeedsSignIn || g is GmailState.NotConnected
-                    CircleButton(if (gmailLinked(g)) Lucide.Mail else Lucide.MailX, "Gmail", { sheet = "gmail" }, tint = if (problem) c.accent else null)
+                    if (!email) CircleButton(Lucide.ReceiptText, "Messages used", { onOpen("messages") })
+                    else CircleButton(if (gmailLinked(g)) Lucide.Mail else Lucide.MailX, "Gmail", { sheet = "gmail" }, tint = if (problem) c.accent else null)
                     CircleButton(Lucide.Landmark, "Accounts", onAccounts)
                 }
             }
@@ -157,8 +160,14 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                 )
             }
             if (!tally.isCompany) item { VacationLink { onOpen("vacation") } }
-            item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
-            item { com.chanuka.tally.ui.components.BackgroundCheck.Card(gmailLinked(tally.gmail)) }
+            if (!email) item {
+                TallyCard(onClick = { onOpen("sources") }) {
+                    Text(if (mode.name == "SMS") "SMS imports" else "Automatic imports off", color = c.ink, style = MaterialTheme.typography.titleMedium)
+                    Text(if (mode.name == "SMS") tally.repo?.imports?.status?.collectAsState()?.value ?: "Manage approved senders" else "Choose Email or SMS", color = c.soft)
+                }
+            }
+            if (email) item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
+            if (email) item { com.chanuka.tally.ui.components.BackgroundCheck.Card(gmailLinked(tally.gmail)) }
             if (tally.movesToCheck.isNotEmpty()) {
                 item {
                     TallyBanner(
@@ -186,7 +195,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     )
                 }
             }
-            (tally.gmail as? GmailState.Connected)?.aiProblem?.let { msg ->
+            if (email) (tally.gmail as? GmailState.Connected)?.aiProblem?.let { msg ->
                 item { TallyBanner("DeepSeek needs a look", msg, BannerKind.Error, action = "Open Settings") { sheet = "key" } }
             }
             // Hero: period, total spent, and how it compares.
@@ -218,6 +227,8 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     TallyCard(Modifier.enterOnce(3)) {
                         val g = tally.gmail
                         when {
+                            !email -> StateMessage(Lucide.ReceiptText, "Nothing here yet",
+                                "Add a payment manually or manage automatic imports.", action = "Transaction sources", onAction = { onOpen("sources") })
                             !gmailLinked(g) -> StateMessage(
                                 Lucide.ReceiptText, "Nothing here yet",
                                 "Connect Gmail and Tally fills this in from your receipts.",

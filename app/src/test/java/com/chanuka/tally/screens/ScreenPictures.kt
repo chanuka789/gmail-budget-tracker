@@ -110,6 +110,25 @@ class ScreenPictures {
     @Test fun goalSet() = shot("1c_home_goal", false, state = sample.copy(goal = com.chanuka.tally.domain.SavingsGoal("Trip home", 12000.0,
         java.time.LocalDate.now().minusMonths(3), java.time.LocalDate.now().plusMonths(6), 1500.0))) { HomeScreen(period, {}, {}, {}) }
 
+    @Test fun importOptions() {
+        val repo = com.chanuka.tally.data.TallyRepository.get(RuntimeEnvironment.getApplication())
+        shot("sources", false, state = TallyState(repo = repo)) {
+            com.chanuka.tally.ui.settings.ImportScreen({}, {})
+        }
+    }
+
+    @Test fun sourceHistory() {
+        val row = com.chanuka.tally.domain.Purchase(
+            id = 1, merchant = "Market", category = com.chanuka.tally.domain.Category.Food,
+            amount = 25.0, date = java.time.LocalDate.now(), sender = "Example Bank",
+            sources = listOf(com.chanuka.tally.domain.Source.SMS),
+            smsEvidence = "Example Bank · 10:30\nCard ••••1234 used for QAR 25 at Market."
+        )
+        shot("messages", false, state = TallyState(purchases = listOf(row))) {
+            com.chanuka.tally.ui.settings.MessagesScreen {}
+        }
+    }
+
     @Test fun homeLight() = shot("1_home", false) { HomeScreen(period, {}, {}, {}) }
     @Test fun homeDark() = shot("1_home", true) { HomeScreen(period, {}, {}, {}) }
     @Test fun homeYear() = shot("1b_home_year", false) { HomeScreen(Period(YearMonth.now(), wholeYear = true), {}, {}, {}) }

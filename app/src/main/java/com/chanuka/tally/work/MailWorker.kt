@@ -23,7 +23,7 @@ class MailWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val repo = TallyRepository.get(applicationContext)
         weekly(repo)
         dueBills(repo)
-        if (!repo.isConnected()) return Result.success()
+        if (!repo.imports.email || !repo.isConnected()) return Result.success()
         repo.sync()
         when (val g = repo.gmail.value) {
             is GmailState.Connected -> if (g.lastAdded > 0) Notifier.show(

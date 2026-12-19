@@ -172,9 +172,12 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     }
     // Ask once for permission to send notifications (Android 13 and newer), after Gmail is connected.
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(gmail is com.chanuka.tally.data.GmailState.Connected) {
+    val sourceMode by repo.imports.mode.collectAsState()
+    val notifyReady = sourceMode == com.chanuka.tally.work.ImportMode.SMS ||
+        (sourceMode == com.chanuka.tally.work.ImportMode.Email && gmail is com.chanuka.tally.data.GmailState.Connected)
+    LaunchedEffect(notifyReady) {
         val sp = context.getSharedPreferences("tally", android.content.Context.MODE_PRIVATE)
-        if (android.os.Build.VERSION.SDK_INT >= 33 && gmail is com.chanuka.tally.data.GmailState.Connected && !sp.getBoolean("asked_notify", false)) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && notifyReady && !sp.getBoolean("asked_notify", false)) {
             sp.edit().putBoolean("asked_notify", true).apply()
             askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -190,6 +193,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val connect: () -> Unit = remember {
         {
           scope.launch {
+            if (!repo.imports.email) return@launch
             when (val r = GoogleAuth.authorize(context)) {
                 is GoogleAuth.Result.Token -> repo.syncSoon(r.accessToken)
                 is GoogleAuth.Result.NeedsApproval -> approval.launch(IntentSenderRequest.Builder(r.intent.intentSender).build())
@@ -201,7 +205,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     }
     val checkNow: () -> Unit = remember { { if (repo.isConnected()) repo.syncSoon() else connect() } }
     LaunchedEffect(Unit) {
-        if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
+        if (repo.imports.email && repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
     val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks, lessons, monthly) {
         val companySide = book == com.chanuka.tally.domain.Book.Company
@@ -311,7 +315,13 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                     })
                 } }
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
-                composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
+                composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onOpen = { nav.navigate(it) }, onDesignPreview = { nav.navigate("design") }) } }
+                composable("sources") { ScreenEntrance {
+                    com.chanuka.tally.ui.settings.ImportScreen({ nav.popBackStack() }, { nav.navigate("messages") })
+                } }
+                composable("messages") { ScreenEntrance {
+                    com.chanuka.tally.ui.settings.MessagesScreen { nav.popBackStack() }
+                } }
                 composable("vacation") { ScreenEntrance { com.chanuka.tally.ui.home.VacationScreen { nav.popBackStack() } } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
                 composable("review") { ScreenEntrance {

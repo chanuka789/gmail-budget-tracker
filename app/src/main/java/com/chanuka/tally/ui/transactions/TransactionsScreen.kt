@@ -298,7 +298,7 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
         if (p.needsCheck) {
             Spacer(Modifier.height(16.dp))
             TallyBanner(
-                "Please check this one", (p.checkReason?.let { "$it. " } ?: "") + "Tally read this email but wasn't sure about the shop or the amount.",
+                "Please check this one", (p.checkReason?.let { "$it. " } ?: "") + "Tally read this message but wasn't sure about the shop or the amount.",
                 BannerKind.Warning, action = "Looks right",
                 onAction = { scope.launch { tally.repo?.markChecked(p) }; onDismiss() },
             )
@@ -314,7 +314,11 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
                 Text(if (Source.Email in p.sources) "Email brief" else "Details", style = MaterialTheme.typography.titleMedium, color = c.ink)
             }
             Spacer(Modifier.height(10.dp))
-            Text(p.summary.ifBlank { p.note ?: "Added by you." }, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp), color = c.soft)
+            p.smsEvidence?.let {
+                Text("Source SMS · masked", style = MaterialTheme.typography.labelLarge, color = c.accent)
+                Text(it, Modifier.padding(vertical = 8.dp), color = c.ink)
+            }
+            if (p.smsEvidence == null || Source.Email in p.sources) Text(p.summary.ifBlank { p.note ?: "Added by you." }, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp), color = c.soft)
             Spacer(Modifier.height(6.dp))
             if (p.sender.isNotBlank()) InfoRow("From", p.sender)
             InfoRow("Found in", p.sources.joinToString(" + ") { it.label })
@@ -379,7 +383,7 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
                 }
             }
         }
-        if (p.gmailId != null) {
+        if (p.gmailId != null && tally.repo?.imports?.email != false) {
             Spacer(Modifier.height(12.dp))
             SecondaryButton("See the email", { next = "email" }, Modifier.fillMaxWidth())
         }

@@ -60,6 +60,7 @@ data class PurchaseEntity(
     val balanceAfter: Double? = null,
     /** Why Tally wants you to look at this payment, in plain words. */
     val checkReason: String? = null,
+    val smsEvidence: String? = null,
 )
 
 /**
@@ -366,7 +367,7 @@ interface MoneyDao {
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
         BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class, LessonEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -426,6 +427,12 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE purchases ADD COLUMN smsEvidence TEXT")
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) = mergeFood(db)
         }
@@ -446,7 +453,7 @@ abstract class TallyDatabase : RoomDatabase() {
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build().also { instance = it }
         }
     }

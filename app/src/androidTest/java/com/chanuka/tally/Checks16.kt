@@ -227,15 +227,16 @@ class Checks16 {
 
     // ---- Monthly saving goal ----
 
-    @Test fun theMonthlyGoalIsSetOnHome(): Unit = runBlocking {
-        // Home's own list is the one that scrolls to an item (other rows only scroll sideways).
-        waitFor(androidx.compose.ui.test.hasScrollToIndexAction())
-        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Save each month"))
-        waitFor(hasText("Save each month"))
+    @Test fun theMonthlyGoalShowsInSettings(): Unit = runBlocking {
+        // Home with no payments shows its welcome, so the goal is checked where it's always listed: Settings.
         repo.setMonthlyGoal(Book.Personal, 2000.0)
         assertEquals(2000.0, repo.monthlyGoals.value[Book.Personal]!!, 0.001)
-        waitFor(hasText("this month", substring = true))
+        tab("Settings")
+        waitFor(hasScrollAction())
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Save each month"))
+        waitFor(hasText("2,000 a month", substring = true))
         repo.setMonthlyGoal(Book.Personal, null)
         assertNull(repo.monthlyGoals.value[Book.Personal])
+        waitFor(hasText("None yet", substring = true))
     }
 }

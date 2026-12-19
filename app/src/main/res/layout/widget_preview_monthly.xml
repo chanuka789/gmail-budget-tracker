@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the widget picker shows before the widget is added: a sample of the real widget. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="17dp" android:background="@drawable/widget_preview_bg">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Month at a glance" android:textColor="@color/widget_muted" android:textSize="12sp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="QAR 4,280" android:textColor="@color/widget_ink" android:textSize="21sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="QAR 138 per day" android:textColor="@color/widget_crail" android:textSize="12sp" android:textStyle="bold" />
+</LinearLayout>

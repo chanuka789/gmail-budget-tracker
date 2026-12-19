@@ -57,14 +57,14 @@ private suspend fun load(context: Context): WidgetData {
 }
 
 // Same colours as the app: white or true black glass, Crail accent, Cloudy lines.
-private val surface = ColorProvider(day = Color(0xF5FFFBF7), night = Color(0xF21E1814))
-private val ink = ColorProvider(day = Color(0xFF211E1B), night = Color(0xFFF4EEE8))
-private val muted = ColorProvider(day = Color(0xFF645F59), night = Color(0xFFB8ACA1))
-private val crail = ColorProvider(day = Color(0xFFA44626), night = Color(0xFFEB9670))
-private val track = ColorProvider(day = Color(0x2B80776B), night = Color(0x26FFFFFF))
+internal val surface = ColorProvider(day = Color(0xF5FFFBF7), night = Color(0xF21E1814))
+internal val ink = ColorProvider(day = Color(0xFF211E1B), night = Color(0xFFF4EEE8))
+internal val muted = ColorProvider(day = Color(0xFF645F59), night = Color(0xFFB8ACA1))
+internal val crail = ColorProvider(day = Color(0xFFA44626), night = Color(0xFFEB9670))
+internal val track = ColorProvider(day = Color(0x2B80776B), night = Color(0x26FFFFFF))
 
 @Composable
-private fun Shell(content: @Composable () -> Unit) {
+internal fun Shell(content: @Composable () -> Unit) {
     Column(
         GlanceModifier.fillMaxSize().background(surface).cornerRadius(27.dp).padding(17.dp)
             .clickable(actionStartActivity<MainActivity>()),
@@ -142,6 +142,34 @@ object TallyWidgets {
     suspend fun refresh(context: Context) {
         runCatching { SmallWidget().updateAll(context) }
         runCatching { MediumWidget().updateAll(context) }
+        runCatching { DailyWidget().updateAll(context) }
+        runCatching { MonthlyWidget().updateAll(context) }
+        runCatching { RingWidget().updateAll(context) }
+        runCatching { BreakdownWidget().updateAll(context) }
+        runCatching { BalancesWidget().updateAll(context) }
+        runCatching { RenewalsWidget().updateAll(context) }
+        runCatching { MinimalWidget().updateAll(context) }
         runCatching { LargeWidget().updateAll(context) }
     }
 }
+
+class DailyWidget : InsightWidget(Style.Daily)
+class DailyReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = DailyWidget() }
+
+class MonthlyWidget : InsightWidget(Style.Monthly)
+class MonthlyReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = MonthlyWidget() }
+
+class RingWidget : InsightWidget(Style.Ring)
+class RingReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = RingWidget() }
+
+class BreakdownWidget : InsightWidget(Style.Breakdown)
+class BreakdownReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = BreakdownWidget() }
+
+class BalancesWidget : InsightWidget(Style.Balances)
+class BalancesReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = BalancesWidget() }
+
+class RenewalsWidget : InsightWidget(Style.Renewals)
+class RenewalsReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = RenewalsWidget() }
+
+class MinimalWidget : InsightWidget(Style.Minimal)
+class MinimalReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget = MinimalWidget() }

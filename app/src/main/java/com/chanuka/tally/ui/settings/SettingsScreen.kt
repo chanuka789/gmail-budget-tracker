@@ -215,13 +215,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
         }
         item {
             Group("Home screen", 6) {
-                Row(com.chanuka.tally.ui.theme.Lucide.LayoutGrid, "Add a widget", "This month's total on your home screen", onClick = {
-                    val mgr = android.appwidget.AppWidgetManager.getInstance(context)
-                    val asked = mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(
-                        android.content.ComponentName(context, com.chanuka.tally.widget.MediumWidgetReceiver::class.java), null, null,
-                    )
-                    if (!asked) scope.launch { snackbar.showSnackbar("Long-press your home screen, tap Widgets, then pick Tally") }
-                })
+                Row(com.chanuka.tally.ui.theme.Lucide.LayoutGrid, "Add a widget", "Choose a style for your home screen", onClick = { sheet = "widgets" })
                 // The design preview is only for checking the design in test builds, never in the real app.
                 if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                     Row(com.chanuka.tally.ui.theme.Lucide.Sparkles, "Design preview", "Test builds only", onClick = onDesignPreview)
@@ -236,6 +230,29 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
+        }
+    }
+    if (sheet == "widgets") com.chanuka.tally.ui.components.TallySheet({ sheet = null }, title = "Add a widget",
+        subtitle = "Personal figures are visible on your home screen. Resize after adding. Colours follow your phone.") {
+        listOf(
+            "Today" to com.chanuka.tally.widget.DailyReceiver::class.java,
+            "Month at a glance" to com.chanuka.tally.widget.MonthlyReceiver::class.java,
+            "Budget progress" to com.chanuka.tally.widget.RingReceiver::class.java,
+            "Spending mix" to com.chanuka.tally.widget.BreakdownReceiver::class.java,
+            "Account balances" to com.chanuka.tally.widget.BalancesReceiver::class.java,
+            "Next renewals" to com.chanuka.tally.widget.RenewalsReceiver::class.java,
+            "Transparent total" to com.chanuka.tally.widget.MinimalReceiver::class.java,
+            "Classic total" to com.chanuka.tally.widget.SmallWidgetReceiver::class.java,
+            "Classic categories" to com.chanuka.tally.widget.MediumWidgetReceiver::class.java,
+            "Latest payments" to com.chanuka.tally.widget.LargeWidgetReceiver::class.java,
+        ).forEach { (label, receiver) ->
+            com.chanuka.tally.ui.components.SecondaryButton(label, {
+                sheet = null
+                val manager = android.appwidget.AppWidgetManager.getInstance(context)
+                val asked = manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(
+                    android.content.ComponentName(context, receiver), null, null)
+                if (!asked) scope.launch { snackbar.showSnackbar("Long-press your home screen, tap Widgets, then pick Tally") }
+            }, Modifier.fillMaxWidth().padding(vertical = 3.dp))
         }
     }
     if (sheet == "report") com.chanuka.tally.ui.components.TallySheet({ sheet = null }, title = "Monthly report",

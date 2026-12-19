@@ -20,7 +20,7 @@ class Category private constructor(val name: String, val label: String, val argb
         val Food = Category("Food", "Foods & groceries", 0xFFD08B40, false)
         val Groceries = Food // Compatibility with older callers
         val Transport = Category("Transport", "Transport", 0xFF627F97, false)
-        val Subscriptions = Category("Subscriptions", "Subscriptions", 0xFF8F6B98, false)
+        val Subscriptions = Category("Subscriptions", "Subscriptions and AI", 0xFF8F6B98, false)
         val Bills = Category("Bills", "Bills", 0xFF589A89, false)
         val Rent = Category("Rent", "Rent", 0xFFAA7452, false)
         val Shopping = Category("Shopping", "Shopping", 0xFFC7798F, false)

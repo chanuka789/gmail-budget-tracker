@@ -6,4 +6,18 @@
     <string name="widget_small_description">This month\'s spending and today\'s</string>
     <string name="widget_medium_description">This month\'s total and top categories</string>
     <string name="widget_large_description">This month\'s total and latest payments</string>
+    <string name="widget_daily_label">Tally · Today</string>
+    <string name="widget_daily_description">Daily spending and a seven-day chart</string>
+    <string name="widget_monthly_label">Tally · Month at a glance</string>
+    <string name="widget_monthly_description">Total, daily average and payment count</string>
+    <string name="widget_ring_label">Tally · Budget progress</string>
+    <string name="widget_ring_description">Monthly spending in budgeted categories</string>
+    <string name="widget_breakdown_label">Tally · Spending mix</string>
+    <string name="widget_breakdown_description">Share of spending by category</string>
+    <string name="widget_balances_label">Tally · Account balances</string>
+    <string name="widget_balances_description">Personal accounts in their own currencies</string>
+    <string name="widget_renewals_label">Tally · Next renewals</string>
+    <string name="widget_renewals_description">Upcoming active subscriptions</string>
+    <string name="widget_minimal_label">Tally · Transparent total</string>
+    <string name="widget_minimal_description">Monthly total on your wallpaper</string>
 </resources>

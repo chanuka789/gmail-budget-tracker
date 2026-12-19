@@ -366,7 +366,7 @@ interface MoneyDao {
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
         BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class, LessonEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -426,10 +426,27 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) = mergeFood(db)
+        }
+
+        fun mergeFood(db: SupportSQLiteDatabase) {
+            for (table in listOf("purchases", "merchant_rules", "subscriptions", "lessons")) {
+                db.execSQL("UPDATE $table SET category = 'Food' WHERE category = 'Groceries'")
+            }
+            db.execSQL("UPDATE lessons SET split = replace(split, 'Groceries|', 'Food|') WHERE split LIKE '%Groceries|%'")
+            for (prefix in listOf("", "c:")) {
+                db.execSQL("""INSERT OR REPLACE INTO budgets(category, monthlyLimit)
+                    SELECT '${prefix}Food', SUM(monthlyLimit) FROM budgets
+                    WHERE category IN ('${prefix}Food', '${prefix}Groceries') GROUP BY 'merged'""")
+                db.execSQL("DELETE FROM budgets WHERE category = '${prefix}Groceries'")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
     }

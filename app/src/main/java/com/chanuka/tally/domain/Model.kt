@@ -17,8 +17,8 @@ class Category private constructor(val name: String, val label: String, val argb
     val ordinal: Int get() = entries.indexOfFirst { it.name == name }.let { if (it < 0) Int.MAX_VALUE else it }
 
     companion object {
-        val Food = Category("Food", "Food", 0xFFD08B40, false)
-        val Groceries = Category("Groceries", "Groceries", 0xFF869659, false)
+        val Food = Category("Food", "Foods & groceries", 0xFFD08B40, false)
+        val Groceries = Food // Compatibility with older callers
         val Transport = Category("Transport", "Transport", 0xFF627F97, false)
         val Subscriptions = Category("Subscriptions", "Subscriptions", 0xFF8F6B98, false)
         val Bills = Category("Bills", "Bills", 0xFF589A89, false)
@@ -27,7 +27,7 @@ class Category private constructor(val name: String, val label: String, val argb
         val Fees = Category("Fees", "Bank fees", 0xFF7D7469, false)
         val Other = Category("Other", "Other", 0xFF968F83, false)
 
-        val builtIn: List<Category> = listOf(Food, Groceries, Transport, Subscriptions, Bills, Rent, Shopping, Fees, Other)
+        val builtIn: List<Category> = listOf(Food, Transport, Subscriptions, Bills, Rent, Shopping, Fees, Other)
 
         /** Colours offered for a new category: warm tones that match the built-in ones. */
         val palette: List<Long> = listOf(0xFFD5714B, 0xFFB5895A, 0xFF7E9C6B, 0xFF4F8A8B, 0xFF6F7FB0, 0xFFA0729A, 0xFFC4677A, 0xFF8C7A6B, 0xFFB0A04A, 0xFF5E9E7A)
@@ -45,12 +45,13 @@ class Category private constructor(val name: String, val label: String, val argb
         fun custom(name: String, label: String, argb: Long) = Category(name, label, argb, true)
 
         /** A saved name back to its category; Other when it's gone. */
-        fun valueOf(name: String): Category = entries.firstOrNull { it.name == name } ?: Other
+        fun valueOf(name: String): Category = if (name == "Groceries") Food else entries.firstOrNull { it.name == name } ?: Other
 
         /** Finds a category by its name or what it's called, ignoring case. */
         fun find(text: String?): Category? {
             val t = text?.trim().orEmpty()
             if (t.isEmpty()) return null
+            if (t.equals("Groceries", true) || t.equals("Foods", true)) return Food
             return entries.firstOrNull { it.name.equals(t, true) || it.label.equals(t, true) }
         }
     }

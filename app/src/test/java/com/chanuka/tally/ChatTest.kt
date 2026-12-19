@@ -195,8 +195,8 @@ class ChatTest {
         assertEquals("QAR 99.00", results[0]["earlier_total"]!!.jsonPrimitive.content)
         assertTrue(results[0]["note"]!!.jsonPrimitive.content.contains("first 18 days"))
         val food = results[1]["budgets"]!!.jsonArray.single().jsonObject
-        assertEquals("QAR 45.00", food["spent"]!!.jsonPrimitive.content)
-        assertEquals(22, food["used_percent"]!!.jsonPrimitive.content.toInt())
+        assertEquals("QAR 275.50", food["spent"]!!.jsonPrimitive.content)
+        assertEquals(137, food["used_percent"]!!.jsonPrimitive.content.toInt())
         assertEquals("No savings goal is set yet", results[2]["note"]!!.jsonPrimitive.content)
     }
 

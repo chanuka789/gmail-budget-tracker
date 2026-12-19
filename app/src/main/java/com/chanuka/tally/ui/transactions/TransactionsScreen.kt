@@ -100,11 +100,13 @@ fun TransactionsScreen(period: Period, onDuplicates: () -> Unit = {}, onPeriod: 
     val inPeriod = remember(period, all) {
         all.filter { if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month }
     }
-    val shown = remember(inPeriod, query, category) {
-        inPeriod.filter { (category == null || it.category == category) && (query.isBlank() || it.merchant.contains(query.trim(), ignoreCase = true)) }
+    val searching = query.isNotBlank()
+    val scope = if (searching) all else inPeriod
+    val shown = remember(scope, query, category) {
+        com.chanuka.tally.domain.searchPayments(all, inPeriod, query, category)
     }
     val byDay = remember(shown) { shown.groupBy { it.date } }
-    val categories = remember(inPeriod) { inPeriod.map { it.category }.distinct().sortedBy { it.ordinal } }
+    val categories = remember(scope) { scope.map { it.category }.distinct().sortedBy { it.ordinal } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth),
@@ -116,8 +118,8 @@ fun TransactionsScreen(period: Period, onDuplicates: () -> Unit = {}, onPeriod: 
                 CircleButton(Lucide.Plus, "Add a cash spend", addSpend)
             }
         }
-        item { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).enterOnce(1)) { PeriodSelector(period, current, onPeriod) } }
-        item { SearchField(query, { query = it }, Modifier.enterOnce(2)) }
+        item { Box(Modifier.padding(top = 8.dp, bottom = 12.dp).enterOnce(1)) { if (searching) Text("All dates", color = c.soft) else PeriodSelector(period, current, onPeriod) } }
+        item { SearchField(query, { if (query.isBlank() != it.isBlank()) category = null; query = it }, Modifier.enterOnce(2)) }
         item {
             // Find duplicates: always here, with how many Tally wants you to look at.
             val n = tally.duplicates.size
@@ -161,7 +163,7 @@ fun TransactionsScreen(period: Period, onDuplicates: () -> Unit = {}, onPeriod: 
                     StateMessage(
                         Lucide.Search,
                         "No payments found",
-                        if (query.isNotBlank()) "Nothing matches \"$query\" in ${period.label}." else "No payments in ${period.label}.",
+                        if (query.isNotBlank()) "Nothing matches \"$query\" across all dates." else "No payments in ${period.label}.",
                         action = if (query.isNotBlank() || category != null) "Clear search" else null,
                         onAction = { query = ""; category = null },
                     )
@@ -175,7 +177,7 @@ fun TransactionsScreen(period: Period, onDuplicates: () -> Unit = {}, onPeriod: 
                         .let { if (reduce) it else it.animateItem() },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(date.format(dayHeader), style = MaterialTheme.typography.labelMedium, color = c.soft, modifier = Modifier.weight(1f))
+                    Text(date.format(if (searching) fullDate else dayHeader), style = MaterialTheme.typography.labelMedium, color = c.soft, modifier = Modifier.weight(1f))
                     Text(shown(items.filter { !it.isWithdrawal }.sumOf { it.amount }), style = MaterialTheme.typography.labelMedium.merge(Tabular), color = c.soft)
                 }
             }
@@ -206,7 +208,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
         Icon(Lucide.Search, null, tint = c.ink, modifier = Modifier.size(21.dp))
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Search payments", style = MaterialTheme.typography.bodyLarge, color = c.soft)
+            if (value.isEmpty()) Text("Search payments across all dates", style = MaterialTheme.typography.bodyLarge, color = c.soft)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,

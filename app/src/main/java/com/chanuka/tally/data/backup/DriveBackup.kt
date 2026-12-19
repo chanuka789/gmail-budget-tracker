@@ -170,6 +170,7 @@ object DriveBackup {
             m.putRules(data.rules); m.putBudgets(data.budgets); m.putAccounts(data.accounts); m.putDeposits(data.deposits)
             m.putIncomes(data.incomes); m.putSubscriptions(data.subscriptions); m.putSummaries(data.summaries); m.putBills(data.bills)
             p.putSetAside(data.setAside); p.putBlocks(data.blocks); p.putLessons(data.lessons)
+            TallyDatabase.mergeFood(db.openHelper.writableDatabase)
         }
         if (data.settings.isNotEmpty()) import(context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE), data.settings)
         if (data.tallyNotes.isNotEmpty()) import(context.getSharedPreferences("tally", Context.MODE_PRIVATE), data.tallyNotes.filterKeys { it in NOTE_KEYS })

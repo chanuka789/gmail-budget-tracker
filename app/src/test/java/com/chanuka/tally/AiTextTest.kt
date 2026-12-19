@@ -63,7 +63,7 @@ class AiTextTest {
         assertEquals(1, asked)
         assertEquals(1, r.added)
         val b = saved.first { it.sourceKey == "gmail:b" }
-        assertEquals("Groceries", b.category)
+        assertEquals("Food", b.category)
         assertEquals("mystery.qa", b.domain)
         assertFalse(b.needsCheck)
     }

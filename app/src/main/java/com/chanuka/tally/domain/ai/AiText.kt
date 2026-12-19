@@ -41,7 +41,7 @@ object AiText {
         - amount is the final total actually charged, including tips, delivery and fees, without the currency sign.
         - merchant is the shop or service the user knows, short and in normal capitals, like "Talabat", "Uber",
           "Netflix" or "Carrefour". For a card alert, use the place named in the alert.
-        - category: food delivery and restaurants are Food; supermarkets are Groceries; taxis, rides, fuel and parking
+        - category: food delivery, restaurants and supermarkets are Food; taxis, rides, fuel and parking
           are Transport; phone, internet, electricity and water are Bills; streaming and app plans are Subscriptions;
           ATM cash is Other.
         - is_subscription is true for a plan that renews by itself (monthly or yearly).

@@ -96,7 +96,7 @@ class FlowChecks {
         tab("Activity")
         tapIcon("Add a cash spend")
         type("Amount", "12.50")
-        tapText("Food")
+        tapText("Foods & groceries")
         type("Where (optional)", "Karak test")
         tap(hasText("Add QAR", substring = true))
         waitFor(hasText("Karak test"))

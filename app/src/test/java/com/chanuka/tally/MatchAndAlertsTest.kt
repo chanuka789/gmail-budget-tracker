@@ -67,7 +67,7 @@ class MatchAndAlertsTest {
         val m = YearMonth.of(2026, 12)
         val p = listOf(Purchase(1, "Lulu", Category.Groceries, 500.0, LocalDate.of(2026, 12, 3)))
         val a = Alerts.budgets(p, mapOf(Category.Groceries to 600.0), m)
-        assertEquals("budget:2026-12:Groceries:80", a.single().key)
+        assertEquals("budget:2026-12:Food:80", a.single().key)
         val b = Alerts.budgets(p, mapOf(Category.Groceries to 450.0), m)
         assertTrue(b.single().key.endsWith(":100"))
     }

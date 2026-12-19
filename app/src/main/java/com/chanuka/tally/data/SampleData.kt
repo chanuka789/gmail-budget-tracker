@@ -100,8 +100,7 @@ object SampleData {
         .sortedWith(compareByDescending<Purchase> { it.date }.thenByDescending { it.time })
 
     val budgets: Map<Category, Double> = mapOf(
-        Category.Food to 350.0,
-        Category.Groceries to 600.0,
+        Category.Food to 950.0,
         Category.Transport to 150.0,
         Category.Shopping to 400.0,
         Category.Subscriptions to 60.0,

@@ -83,7 +83,6 @@ val Category.color: Color get() = Color(argb)
 val Category.icon: ImageVector
     get() = when (this) {
         Category.Rent -> Lucide.House
-        Category.Groceries -> Lucide.ShoppingBasket
         Category.Shopping -> Lucide.ShoppingBag
         Category.Bills -> Lucide.Zap
         Category.Food -> Lucide.Utensils

@@ -35,7 +35,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,12 +57,11 @@ import com.chanuka.tally.ui.components.pressable
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(onOpen: (String) -> Unit = {}, onDesignPreview: () -> Unit) {
+fun SettingsScreen(onDesignPreview: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = com.chanuka.tally.ui.rememberAppScope()
     val tally = LocalTally.current
 
-    val mode = tally.repo?.imports?.mode?.collectAsState()?.value ?: com.chanuka.tally.work.ImportMode.Email
     val p = tally.prefs
     val set: ((com.chanuka.tally.data.Prefs) -> com.chanuka.tally.data.Prefs) -> Unit = { change -> tally.repo?.prefsStore?.update(change) }
     var sheet by remember { mutableStateOf<String?>(null) }
@@ -125,9 +123,7 @@ fun SettingsScreen(onOpen: (String) -> Unit = {}, onDesignPreview: () -> Unit) {
         item { ScreenTitle("Settings", modifier = Modifier.enterOnce(0)) }
         item {
             Group("Connections", 1) {
-                Row(com.chanuka.tally.ui.theme.Lucide.ArrowLeftRight, "Transaction sources", mode.name, onClick = { onOpen("sources") })
-                Row(com.chanuka.tally.ui.theme.Lucide.ReceiptText, "Messages used", "Review imported transactions", onClick = { onOpen("messages") })
-                if (mode == com.chanuka.tally.work.ImportMode.Email) Row(com.chanuka.tally.ui.theme.Lucide.Mail, "Gmail", gmailText(tally.gmail), onClick = {
+                Row(com.chanuka.tally.ui.theme.Lucide.Mail, "Gmail", gmailText(tally.gmail), onClick = {
                     val g = tally.gmail
                     when {
                         g is GmailState.Error && g.fixUrl != null ->
@@ -140,7 +136,7 @@ fun SettingsScreen(onOpen: (String) -> Unit = {}, onDesignPreview: () -> Unit) {
                 if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
                     Row(com.chanuka.tally.ui.theme.Lucide.MailX, "Disconnect Google", "Stop reading Gmail; your saved spending stays", onClick = { sheet = "disconnect" })
                 }
-                if (mode == com.chanuka.tally.work.ImportMode.Email && com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
+                if (com.chanuka.tally.ui.home.gmailLinked(tally.gmail)) {
                     Row(com.chanuka.tally.ui.theme.Lucide.Clock, "Check Gmail every", com.chanuka.tally.work.MailWorker.label(checkMinutes), onClick = { sheet = "interval" })
                     Row(com.chanuka.tally.ui.theme.Lucide.RefreshCw, "Background checks",
                         (if (bg.blocked) "Your phone may pause them. Tap to fix." else "Running, even when Tally is closed.") +
@@ -148,7 +144,7 @@ fun SettingsScreen(onOpen: (String) -> Unit = {}, onDesignPreview: () -> Unit) {
                         onClick = { com.chanuka.tally.ui.components.BackgroundCheck.fix(context) })
                 }
                 Row(com.chanuka.tally.ui.theme.Lucide.KeyRound, "DeepSeek key", aiText, onClick = { sheet = "key" })
-                if (mode == com.chanuka.tally.work.ImportMode.Email) Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
+                Row(com.chanuka.tally.ui.theme.Lucide.MailSearch, "Scan older emails", "Pick dates; DeepSeek reads and sorts them", onClick = { sheet = "scan" })
                 // Payment-notification reading is left out of this build: Google Play Protect blocks installing
                 // apps from outside the Play Store that ask to read notifications.
             }

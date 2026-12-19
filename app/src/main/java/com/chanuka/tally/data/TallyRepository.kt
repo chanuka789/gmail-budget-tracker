@@ -78,14 +78,6 @@ class TallyRepository private constructor(private val context: Context) {
     private val db = TallyDatabase.get(context)
     private val money = db.money()
     private val prefsSp = context.getSharedPreferences("tally", Context.MODE_PRIVATE)
-    val imports = com.chanuka.tally.work.ImportSettings(context)
-    fun selectImport(mode: com.chanuka.tally.work.ImportMode) {
-        imports.update(mode)
-        if (!imports.email) {
-            syncJob?.cancel()
-            stopScan()
-        } else if (isConnected()) syncSoon()
-    }
     val secrets = SecretBox(context)
     val prefsStore = PrefsStore(context)
     val prefs: StateFlow<Prefs> = prefsStore.prefs
@@ -285,7 +277,7 @@ class TallyRepository private constructor(private val context: Context) {
     /** Called after the user approves on Google's screen, or on start when already connected. */
     suspend fun sync(token: String? = null) {
         // A check or scan is already reading Gmail: this one isn't needed.
-        if (!imports.email || !gmailJob.tryLock()) return
+        if (!gmailJob.tryLock()) return
         // Reading and parsing emails never runs on the screen's thread.
         try { withContext(Dispatchers.Default) { syncLocked(token) } } finally {
             gmailJob.unlock()
@@ -313,7 +305,7 @@ class TallyRepository private constructor(private val context: Context) {
             val rules = money.rules().associate { it.merchantKey to category(it.category) }
             val store = PurchaseStore { items -> insertNew(items).also { added += it } }
             val client = GmailClient(
-                access, allowed = { imports.email },
+                access,
                 onWait = { secs -> _gmail.value = GmailState.Slowing(secs, done, total, added) },
                 onResume = { _gmail.value = GmailState.Checking(done, total, added) },
             )
@@ -378,7 +370,6 @@ class TallyRepository private constructor(private val context: Context) {
      * without one, the built-in readers do. Runs on its own, so the sheet can be closed.
      */
     fun scanRange(from: LocalDate, to: LocalDate) {
-        if (!imports.email) return
         if (_scan.value?.running == true) return
         // Remembered until it finishes, so a scan stopped by Android carries on by itself later.
         prefsSp.edit().putLong(KEY_SCAN_FROM, from.toEpochDay()).putLong(KEY_SCAN_TO, to.toEpochDay()).remove(KEY_SCAN_STOPPED).apply()
@@ -409,7 +400,6 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Carries on a scan that stopped (the app was closed or Gmail asked for a pause). */
     fun resumeScan(): Boolean {
-        if (!imports.email) return false
         val (from, to) = pendingScan() ?: return false
         if (_scan.value?.running == true || !isConnected() || prefsSp.getBoolean(KEY_SCAN_STOPPED, false)) return false
         scanRange(from, to)
@@ -430,7 +420,7 @@ class TallyRepository private constructor(private val context: Context) {
                 refreshRatesIfOld()
                 val rules = money.rules().associate { it.merchantKey to category(it.category) }
                 val store = PurchaseStore { items -> insertNew(items) }
-                val client = GmailClient(access, allowed = { imports.email }, onWait = { _ ->
+                val client = GmailClient(access, onWait = { _ ->
                     val now = _scan.value
                     _scan.value = ScanState(true, now?.done ?: 0, now?.total ?: 0, message = "Going slower to stay inside Gmail's limit. Still scanning.")
                 }, onResume = {
@@ -663,11 +653,7 @@ class TallyRepository private constructor(private val context: Context) {
         true
     }
 
-    fun removeDeepSeekKey() {
-        if (imports.mode.value == com.chanuka.tally.work.ImportMode.SMS) selectImport(com.chanuka.tally.work.ImportMode.Off)
-        secrets.put(SecretBox.DEEPSEEK_KEY, null)
-        _ai.value = AiState.NoKey
-    }
+    fun removeDeepSeekKey() { secrets.put(SecretBox.DEEPSEEK_KEY, null); _ai.value = AiState.NoKey }
 
     /** Writes a short plain-words summary of [month]. Only totals per category are sent. Returns null on success. */
     suspend fun writeSummary(month: YearMonth, onlyIfMissing: Boolean = false): String? {
@@ -811,7 +797,6 @@ class TallyRepository private constructor(private val context: Context) {
         db.purchases().update(
             a.copy(
                 sources = sources.joinToString(","),
-                smsEvidence = listOfNotNull(a.smsEvidence, b.smsEvidence).distinct().joinToString("\n\n").ifEmpty { null },
                 cardLast4 = a.cardLast4 ?: b.cardLast4, domain = a.domain ?: b.domain,
                 accountId = a.accountId ?: b.accountId, note = a.note ?: b.note,
                 category = if (a.category == com.chanuka.tally.domain.Category.Other.name) b.category else a.category,
@@ -874,10 +859,7 @@ class TallyRepository private constructor(private val context: Context) {
                 ?: s.keptId?.let { db.purchases().byId(it) }
             holder?.let { k ->
                 val keys = k.linkedKeys.orEmpty().split(",").filter { it.isNotBlank() && it != e.sourceKey && it !in e.linkedKeys.orEmpty().split(",") }
-                val remaining = k.smsEvidence?.split("\n\n")?.filterNot { it in e.smsEvidence.orEmpty().split("\n\n") }
-                    ?.joinToString("\n\n")?.ifBlank { null }
-                db.purchases().update(k.copy(linkedKeys = keys.joinToString(",").ifBlank { null },
-                    smsEvidence = remaining, sources = if (remaining == null) k.sources.split(",").filterNot { it == "SMS" }.joinToString(",") else k.sources))
+                db.purchases().update(k.copy(linkedKeys = keys.joinToString(",").ifBlank { null }))
                 keepBoth(k.toDomain(), e.toDomain())
             }
         }
@@ -941,7 +923,6 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** Saves new rows from Gmail, leaving out emails a "Never count" rule covers. */
     internal suspend fun insertNew(items: List<PurchaseEntity>): Int {
-        if (!imports.email && items.any { it.sources == "Email" }) return 0
         val rules = db.purchases().blocks()
         val keep = if (rules.isEmpty()) items else items.filterNot { e -> rules.any { matches(it, e.sender, e.fromAddress, e.summary) } }
         val ids = db.purchases().insertAll(keep)
@@ -1175,7 +1156,7 @@ class TallyRepository private constructor(private val context: Context) {
         if (!db.purchases().isKnown("sent:${out.id}")) db.purchases().insert(out.copy(
             id = 0, sourceKey = "sent:${out.id}", kind = "in", merchant = "Transfer from $from", amount = got, currency = to.currency,
             amountQar = Currency.toQar(got, to.currency, rates.value), accountId = to.id, transferId = out.id, cardLast4 = null,
-            sources = "Manual", sender = "Added by you", smsEvidence = null, needsCheck = false, linkedKeys = null, balanceAfter = null, checkReason = null,
+            sources = "Manual", sender = "Added by you", needsCheck = false, linkedKeys = null, balanceAfter = null, checkReason = null,
             note = "Amount at the day's rate. Change it if your bank shows another.", company = to.company,
         ))
     }
@@ -1245,10 +1226,9 @@ class TallyRepository private constructor(private val context: Context) {
 
     /** The email a payment came from, read again from Gmail (Tally keeps only the subject), and your Gmail address. */
     suspend fun sourceEmail(p: Purchase): kotlin.Pair<com.chanuka.tally.domain.parse.EmailIn, String?>? = withContext(Dispatchers.IO) {
-        if (!imports.email) return@withContext null
         val id = p.gmailId?.substringBefore(":") ?: return@withContext null
         val token = (runCatching { GoogleAuth.authorize(context) }.getOrNull() as? GoogleAuth.Result.Token)?.accessToken ?: return@withContext null
-        val client = GmailClient(token, allowed = { imports.email })
+        val client = GmailClient(token)
         val mail = runCatching { client.fetch(id) }.getOrNull() ?: return@withContext null
         val me = prefsSp.getString(KEY_GMAIL_ADDRESS, null) ?: client.address()?.also { prefsSp.edit().putString(KEY_GMAIL_ADDRESS, it).apply() }
         mail to me
@@ -1284,41 +1264,6 @@ class TallyRepository private constructor(private val context: Context) {
         val set = _ignoredPairs.value + com.chanuka.tally.domain.Matcher.pairKey(a, b)
         prefsSp.edit().putStringSet(KEY_PAIRS, set).apply()
         _ignoredPairs.value = set
-    }
-
-    internal suspend fun knownSms(key: String) = db.purchases().isKnown(key)
-
-    internal suspend fun saveSms(key: String, sender: String, body: String, millis: Long,
-        r: com.chanuka.tally.domain.parse.ParsedReceipt, session: String): Boolean {
-        val at = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault())
-        val kind = when (r.direction) {
-            com.chanuka.tally.domain.parse.Direction.Received -> "in"
-            com.chanuka.tally.domain.parse.Direction.Sent -> "out"
-            else -> "spend"
-        }
-        val amount = if (r.refund) -r.amount else r.amount
-        val rule = money.rules().firstOrNull { it.merchantKey == merchantKey(r.merchant) }
-        val row = PurchaseEntity(
-            sourceKey = key, merchant = r.merchant, category = rule?.category ?: r.category.name,
-            amount = amount, currency = r.currency, amountQar = Currency.toQar(amount, r.currency, rates.value),
-            epochDay = at.toLocalDate().toEpochDay(), minuteOfDay = at.hour * 60 + at.minute,
-            sources = "SMS", sender = sender, summary = "Bank SMS", cardLast4 = r.cardLast4,
-            isWithdrawal = r.isWithdrawal, needsCheck = !r.confident, kind = kind,
-            checkReason = if (!r.confident) "Check the exchange rate" else null,
-            balanceAfter = r.balance, smsEvidence = "$sender · ${at.toLocalDate()} ${at.toLocalTime().withSecond(0).withNano(0)}\n$body",
-        )
-        val rows = mutableListOf(row)
-        if (kind == "out") r.fee?.let { fee ->
-            rows += row.copy(sourceKey = "$key:fee", merchant = "Transfer charge", category = Category.Fees.name,
-                amount = fee, amountQar = Currency.toQar(fee, r.currency, rates.value), kind = "spend")
-        }
-        if (knownSms(key) || !imports.accepts(sender, session)) return false
-        val ids = db.purchases().insertAll(rows)
-        if (ids.first() == -1L) return false
-        ids.forEachIndexed { i, id -> if (id != -1L) runCatching { useLessons(rows[i].copy(id = id)) } }
-        afterNewPurchases()
-        listeners.forEach { it(ids.count { id -> id != -1L }) }
-        return true
     }
 
     /** Saves a Google Wallet or CBQ payment notification. Returns true when it was new. */
@@ -1568,7 +1513,6 @@ class TallyRepository private constructor(private val context: Context) {
         }
         override suspend fun addBill(b: com.chanuka.tally.domain.Bill) = saveBill(b.copy(company = book == Book.Company))
         override suspend fun checkEmail(): String {
-            if (!imports.email) return "Email imports are off. Choose Email in Transaction sources first."
             if (!isConnected()) return "Gmail isn't connected yet. The user can connect it in Settings."
             sync()
             return when (val g = _gmail.value) {
@@ -1581,7 +1525,6 @@ class TallyRepository private constructor(private val context: Context) {
             }
         }
         override suspend fun scanOlder(from: LocalDate, to: LocalDate): String {
-            if (!imports.email) return "Email imports are off. Choose Email in Transaction sources first."
             if (!isConnected()) return "Gmail isn't connected yet. The user can connect it in Settings."
             if (_scan.value?.running == true) return "A scan of older emails is already running"
             scanRange(from, to)

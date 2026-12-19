@@ -1,14 +1,8 @@
-# Tally — personal budget tracker for Android
+# Tally — Gmail budget tracker (Android)
 
-## Transaction sources in 1.9.0
+A personal Android app, written in Kotlin with Jetpack Compose, that reads receipt emails from Gmail (read-only), sorts each purchase into a category with fixed rules and DeepSeek as a fallback, and shows monthly spending with charts, budgets, subscriptions, widgets and notifications.
 
-Open **Settings → Transaction sources**. Email is the default. Select Off to pause automatic imports while keeping manual entry. Switching sources preserves existing transactions. Pausing email does not disconnect Google Drive.
-
-For SMS, choose one or more banks from the inbox picker or enter the exact sender ID or phone number, configure a DeepSeek API key, select SMS, review the disclosure and grant Android permission. Android delivers incoming SMS events to the receiver. Tally checks the sender before processing the body. The optional picker requests READ_SMS and queries only the address column of received texts. It does not import old payments. Some devices and installers restrict SMS permissions. Sender names can be spoofed.
-
-Tally filters common authentication and promotional messages locally. It masks long numbers and sends candidate financial text to DeepSeek for classification, which can incur API charges. Filters can miss sensitive details. Processing requires a network connection and Android can defer it. Only confirmed transactions with a matching amount and currency are imported. Unsupported formats can be skipped. Review results against your bank statement.
-
-**Settings → Messages used** shows the current book’s imported payments and masked SMS text or email briefs. Masked SMS evidence is stored with transactions and included in enabled backups. SMS permissions and approved senders are device-specific.
+Everything runs on the phone. There is no server. Data is stored locally (Room) and backed up daily to a hidden Google Drive app folder.
 
 - Full plan: [docs/PLAN.md](docs/PLAN.md)
 - Design: warm, calm look inspired by the Claude app (cream surfaces, terracotta accent, serif headings, rounded cards, warm dark mode). The app has its own name and icon.

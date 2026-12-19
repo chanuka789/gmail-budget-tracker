@@ -60,7 +60,6 @@ data class PurchaseEntity(
     val balanceAfter: Double? = null,
     /** Why Tally wants you to look at this payment, in plain words. */
     val checkReason: String? = null,
-    val smsEvidence: String? = null,
 )
 
 /**
@@ -367,7 +366,7 @@ interface MoneyDao {
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
         BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class, LessonEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -427,12 +426,6 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATION_6_7 = object : Migration(6, 7) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE purchases ADD COLUMN smsEvidence TEXT")
-            }
-        }
-
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) = mergeFood(db)
         }
@@ -450,10 +443,28 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        // Version 8 restores the version 6 schema. Only 1.9.0 and 1.9.1 used version 7.
+        private val MIGRATION_6_8 = object : Migration(6, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) = Unit
+        }
+
+        // Rebuild for older Android SQLite versions without DROP COLUMN support.
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE purchases RENAME TO purchases_v7")
+                db.execSQL("CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, sourceKey TEXT NOT NULL, merchant TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, amountQar REAL NOT NULL, epochDay INTEGER NOT NULL, minuteOfDay INTEGER NOT NULL, sources TEXT NOT NULL, sender TEXT NOT NULL, summary TEXT NOT NULL, cardLast4 TEXT, isWithdrawal INTEGER NOT NULL, needsCheck INTEGER NOT NULL, accountId INTEGER, domain TEXT, note TEXT, linkedKeys TEXT, kind TEXT NOT NULL DEFAULT 'spend', company INTEGER NOT NULL DEFAULT 0, transferId INTEGER, incomeId INTEGER, fromAddress TEXT, balanceAfter REAL, checkReason TEXT)")
+                db.execSQL("INSERT INTO purchases (id, sourceKey, merchant, category, amount, currency, amountQar, epochDay, minuteOfDay, sources, sender, summary, cardLast4, isWithdrawal, needsCheck, accountId, domain, note, linkedKeys, kind, company, transferId, incomeId, fromAddress, balanceAfter, checkReason) SELECT id, sourceKey, merchant, category, amount, currency, amountQar, epochDay, minuteOfDay, sources, sender, summary, cardLast4, isWithdrawal, needsCheck, accountId, domain, note, linkedKeys, kind, company, transferId, incomeId, fromAddress, balanceAfter, checkReason FROM purchases_v7")
+                db.execSQL("UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name='purchases_v7'), 0)) WHERE name='purchases'")
+                db.execSQL("DROP TABLE purchases_v7")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_purchases_sourceKey ON purchases (sourceKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchases_epochDay ON purchases (epochDay)")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_8, MIGRATION_7_8)
                 .build().also { instance = it }
         }
     }

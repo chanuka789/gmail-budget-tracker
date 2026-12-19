@@ -57,7 +57,7 @@ class Category private constructor(val name: String, val label: String, val argb
     }
 }
 
-enum class Source(val label: String) { Email("Email"), SMS("SMS"), Notification("Notification"), Manual("Added by you") }
+enum class Source(val label: String) { Email("Email"), Notification("Notification"), Manual("Added by you") }
 
 data class Purchase(
     val id: Long,
@@ -97,7 +97,6 @@ data class Purchase(
     val checkReason: String? = null,
     /** The payment (or ATM withdrawal) this one is a part of, when it was split. */
     val splitFrom: Long? = null,
-    val smsEvidence: String? = null,
 ) {
     val book: Book get() = if (company) Book.Company else Book.Personal
 }

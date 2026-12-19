@@ -16,6 +16,7 @@ import com.chanuka.tally.data.secure.SecretBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -106,6 +107,7 @@ object DriveBackup {
 
     /** Tally's own notes that belong in a backup. Gmail's sign-in, scan progress and the DeepSeek key never do. */
     private val NOTE_KEYS = setOf(
+        "vacations_v1",
         "book", "company_name", "company_currency", "company_registration", "company_merchants", "custom_categories",
         "kept_apart_pairs", "ignored_subscriptions", "sent_alerts", "goal_name", "goal_target", "goal_start", "goal_by", "goal_saved",
         "cash_places_kept", "ai_duplicate_views", "duplicates_cleaned_1_5", "bank_amounts_fixed_1_5", "uber_from_cbq_1_5", "moves_reconciled_id",
@@ -173,6 +175,14 @@ object DriveBackup {
             TallyDatabase.mergeFood(db.openHelper.writableDatabase)
         }
         if (data.settings.isNotEmpty()) import(context.getSharedPreferences("tally_prefs", Context.MODE_PRIVATE), data.settings)
+        // Older backups have no trip links. Never attach local links to restored payment IDs.
+        if ("vacations_v1" !in data.tallyNotes) {
+            val prefs = context.getSharedPreferences("tally", Context.MODE_PRIVATE)
+            prefs.getString("vacations_v1", null)?.let { raw ->
+                val trips = json.decodeFromString<List<com.chanuka.tally.domain.Vacation>>(raw)
+                prefs.edit().putString("vacations_v1", json.encodeToString(trips.map { it.copy(payments = emptySet()) })).commit()
+            }
+        }
         if (data.tallyNotes.isNotEmpty()) import(context.getSharedPreferences("tally", Context.MODE_PRIVATE), data.tallyNotes.filterKeys { it in NOTE_KEYS })
     }
 

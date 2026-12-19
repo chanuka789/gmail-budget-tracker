@@ -156,6 +156,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     Modifier.enterOnce(1).padding(bottom = 2.dp),
                 )
             }
+            if (!tally.isCompany) item { VacationLink { onOpen("vacation") } }
             item { Box(Modifier.enterOnce(1)) { GmailBanner(tally) { sheet = "scan" } } }
             item { com.chanuka.tally.ui.components.BackgroundCheck.Card(gmailLinked(tally.gmail)) }
             if (tally.movesToCheck.isNotEmpty()) {

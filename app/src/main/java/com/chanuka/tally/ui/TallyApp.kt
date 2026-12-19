@@ -312,6 +312,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
                 } }
                 composable(Tab.Subscriptions.route) { ScreenEntrance { SubscriptionsScreen() } }
                 composable(Tab.Settings.route) { ScreenEntrance { SettingsScreen(onDesignPreview = { nav.navigate("design") }) } }
+                composable("vacation") { ScreenEntrance { com.chanuka.tally.ui.home.VacationScreen { nav.popBackStack() } } }
                 composable("accounts") { ScreenEntrance { AccountsScreen(onBack = { nav.popBackStack() }) } }
                 composable("review") { ScreenEntrance {
                     com.chanuka.tally.ui.transactions.ReviewScreen(onBack = { nav.popBackStack() },

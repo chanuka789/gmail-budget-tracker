@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.MatchAndAlertsTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:05.955Z" hostname="runnervmee2he" time="0.49">
+  <properties/>
+  <testcase name="excelFileHasBothSheets" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.012"/>
+  <testcase name="readsWalletNotification" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.001"/>
+  <testcase name="budgetAlertsAt80And100" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.003"/>
+  <testcase name="pairsSkipThoseYouKeptApart" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.0"/>
+  <testcase name="renewalAndDepositReminders" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.01"/>
+  <testcase name="afterThreeDaysIsDifferent" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.0"/>
+  <testcase name="lateEmailWithTipIsMaybe" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.0"/>
+  <testcase name="ignoresOtherAppsAndCodes" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.0"/>
+  <testcase name="otherShopIsDifferent" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.001"/>
+  <testcase name="sameAmountSoonAfterIsSame" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.0"/>
+  <testcase name="backupOpensOnlyWithTheRightPhrase" classname="com.chanuka.tally.MatchAndAlertsTest" time="0.462"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

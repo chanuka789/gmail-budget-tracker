@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.ChatTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:34:57.194Z" hostname="runnervmee2he" time="0.15">
+  <properties/>
+  <testcase name="receiptPicturesGoInOnceAndAreThenDropped" classname="com.chanuka.tally.ChatTest" time="0.073"/>
+  <testcase name="withoutAKeyTheChatSaysWhatToDo" classname="com.chanuka.tally.ChatTest" time="0.003"/>
+  <testcase name="nothingChangesUntilTheUserSaysYes" classname="com.chanuka.tally.ChatTest" time="0.007"/>
+  <testcase name="splitsAPaymentOnlyWhenThePartsAddUp" classname="com.chanuka.tally.ChatTest" time="0.011"/>
+  <testcase name="showsEverythingInTheChosenCurrency" classname="com.chanuka.tally.ChatTest" time="0.009"/>
+  <testcase name="checksGmailWhenAsked" classname="com.chanuka.tally.ChatTest" time="0.004"/>
+  <testcase name="comparesMonthsAndBudgetsAndGoals" classname="com.chanuka.tally.ChatTest" time="0.014"/>
+  <testcase name="answersShowCleanTextOnly" classname="com.chanuka.tally.ChatTest" time="0.006"/>
+  <testcase name="answersFromRealNumbersWithAChart" classname="com.chanuka.tally.ChatTest" time="0.008"/>
+  <testcase name="sayingNoLeavesEverythingAsItWas" classname="com.chanuka.tally.ChatTest" time="0.007"/>
+  <testcase name="aProblemCanBeTriedAgain" classname="com.chanuka.tally.ChatTest" time="0.007"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

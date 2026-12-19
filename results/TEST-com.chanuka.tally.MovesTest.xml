@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.MovesTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:06.459Z" hostname="runnervmee2he" time="0.022">
+  <properties/>
+  <testcase name="yearAndTopPlaces" classname="com.chanuka.tally.MovesTest" time="0.003"/>
+  <testcase name="moneyArrivingInSriLankaIsReceived" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="transferNotPairedWhenAmountsDontFit" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="transferHomePairsAndMovesMoney" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="companySpendingIsKeptApart" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="heatmapMarksTheHeaviestDays" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="salaryCreditIsMoneyInNotSpending" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="cardUseIsSpending" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="transferHomeIsSentWithItsFee" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="remindersAndOffersAreNotPayments" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="canIAffordLooksAtTheBudgetAndPace" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="salaryEmailMatchesSalaryInAccounts" classname="com.chanuka.tally.MovesTest" time="0.001"/>
+  <testcase name="weeklySummaryNamesBothSides" classname="com.chanuka.tally.MovesTest" time="0.012"/>
+  <testcase name="salaryIsCountedOnceInTheBalance" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <testcase name="bankOffersAreNotPayments" classname="com.chanuka.tally.MovesTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

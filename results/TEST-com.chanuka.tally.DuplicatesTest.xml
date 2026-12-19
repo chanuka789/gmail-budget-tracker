@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.DuplicatesTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:05.654Z" hostname="runnervmee2he" time="0.041">
+  <properties/>
+  <testcase name="bankBalanceIsReadButNeverTakenAsThePayment" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="subjectShapeIgnoresDatesAndNumbers" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="theBanksBalanceIsComparedWithTallys" classname="com.chanuka.tally.DuplicatesTest" time="0.002"/>
+  <testcase name="moneyReceivedAndCashAreNeverJoined" classname="com.chanuka.tally.DuplicatesTest" time="0.002"/>
+  <testcase name="uberCardAlertAndReceiptAreOneRide" classname="com.chanuka.tally.DuplicatesTest" time="0.002"/>
+  <testcase name="differentOrderNumbersAreDifferentOrders" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="twoRidesAtOnePriceOnTwoDaysStayTwo" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="keepBothIsRemembered" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="centrepointOrderEmailsBecomeOneAndBabyShopIsAsked" classname="com.chanuka.tally.DuplicatesTest" time="0.012"/>
+  <testcase name="transferBetweenTwoOwnAccountsInOneCurrencyPairsAndRecordsTheFee" classname="com.chanuka.tally.DuplicatesTest" time="0.003"/>
+  <testcase name="eachPaymentLandsOnTheRightAccount" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="anOrdersLaterEmailsAreNotPayments" classname="com.chanuka.tally.DuplicatesTest" time="0.0"/>
+  <testcase name="balancesMoveOnceForEveryKindOfMoney" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="twoCardAlertsAreTwoCharges" classname="com.chanuka.tally.DuplicatesTest" time="0.001"/>
+  <testcase name="twoRidesWithTheirTwoCardAlertsBecomeTwoNotOne" classname="com.chanuka.tally.DuplicatesTest" time="0.002"/>
+  <testcase name="luluCopiesJoinWhateverCategoryEachGot" classname="com.chanuka.tally.DuplicatesTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

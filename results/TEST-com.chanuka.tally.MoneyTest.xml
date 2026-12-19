@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.MoneyTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:06.448Z" hostname="runnervmee2he" time="0.008">
+  <properties/>
+  <testcase name="simpleInterestAtMaturity" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <testcase name="findsMonthlySubscriptionAndNextRenewal" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <testcase name="merchantKeyIgnoresCaseAndSuffixes" classname="com.chanuka.tally.MoneyTest" time="0.001"/>
+  <testcase name="ratesAreTurnedIntoQarPerUnit" classname="com.chanuka.tally.MoneyTest" time="0.001"/>
+  <testcase name="salaryLandsOnEachPayDayAndShortMonthsUseLastDay" classname="com.chanuka.tally.MoneyTest" time="0.001"/>
+  <testcase name="bankBalanceAddsSalaryAndTakesCardSpends" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <testcase name="withdrawalsAreNotSpending" classname="com.chanuka.tally.MoneyTest" time="0.001"/>
+  <testcase name="oldRepeatsAreNotSubscriptions" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <testcase name="compoundInterestIsSlightlyMore" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <testcase name="cashWalletGainsWithdrawalsAndLosesCashSpends" classname="com.chanuka.tally.MoneyTest" time="0.003"/>
+  <testcase name="convertsThroughQar" classname="com.chanuka.tally.MoneyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

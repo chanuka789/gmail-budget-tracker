@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.GmailPaceTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:05.698Z" hostname="runnervmee2he" time="0.232">
+  <properties/>
+  <testcase name="slowConnectionIsTriedAgain" classname="com.chanuka.tally.GmailPaceTest" time="0.003"/>
+  <testcase name="waitingMessageClearsWhenReadingCarriesOn" classname="com.chanuka.tally.GmailPaceTest" time="0.003"/>
+  <testcase name="bigMailboxSavesAsItGoes" classname="com.chanuka.tally.GmailPaceTest" time="0.201"/>
+  <testcase name="retriesAfterPausesThenWorks" classname="com.chanuka.tally.GmailPaceTest" time="0.003"/>
+  <testcase name="slowDownStaysSlowerUntilTheNextCheck" classname="com.chanuka.tally.GmailPaceTest" time="0.002"/>
+  <testcase name="usesRetryAfterWhenGiven" classname="com.chanuka.tally.GmailPaceTest" time="0.002"/>
+  <testcase name="stoppingACheckIsNotAnError" classname="com.chanuka.tally.GmailPaceTest" time="0.001"/>
+  <testcase name="normalSpeedIsWellUnderGmailsLimit" classname="com.chanuka.tally.GmailPaceTest" time="0.004"/>
+  <testcase name="quotaAnswerMeansSlowDown" classname="com.chanuka.tally.GmailPaceTest" time="0.002"/>
+  <testcase name="refusedSignInIsNotRetried" classname="com.chanuka.tally.GmailPaceTest" time="0.001"/>
+  <testcase name="paceKeepsCallsApart" classname="com.chanuka.tally.GmailPaceTest" time="0.008"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

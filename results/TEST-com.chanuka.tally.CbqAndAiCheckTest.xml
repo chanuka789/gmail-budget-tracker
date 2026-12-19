@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.CbqAndAiCheckTest" tests="20" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:34:57.145Z" hostname="runnervmee2he" time="0.044">
+  <properties/>
+  <testcase name="aiRefundIsRead" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="shopRefundIsMoneyBack" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="bankReversalIsMoneyBack" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="splitSharesComeBackAsExactAmounts" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.008"/>
+  <testcase name="quotedOlderAlertsAreIgnored" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.003"/>
+  <testcase name="aiSayingNoIsAskedNotDropped" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="aiAmountNotInTheEmailIsNotTrusted" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="brokenSplitTextIsIgnored" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="disagreementIsLeftForYou" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="localPaymentWithBalanceLine" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="agreeingAnswersAreSure" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.003"/>
+  <testcase name="salaryIsMoneyIn" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.003"/>
+  <testcase name="splitOnlyOnASimilarBill" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.0"/>
+  <testcase name="cityExchangeIsCashNotSpending" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="cbqSmsSenderIsCbq" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.004"/>
+  <testcase name="uberPendingIsUberInTransport" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="foreignPaymentIsNotTheBalance" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="aiTakingTheBalanceIsOverruled" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.002"/>
+  <testcase name="refundPolicyTextIsNotARefund" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.001"/>
+  <testcase name="nothingFoundStaysNothing" classname="com.chanuka.tally.CbqAndAiCheckTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

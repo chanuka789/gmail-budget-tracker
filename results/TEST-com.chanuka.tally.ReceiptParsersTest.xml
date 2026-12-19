@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.ReceiptParsersTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:06.492Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="newsletterIsIgnored" classname="com.chanuka.tally.ReceiptParsersTest" time="0.0"/>
+  <testcase name="uberUsesTotalLine" classname="com.chanuka.tally.ReceiptParsersTest" time="0.0"/>
+  <testcase name="mimePrefersPlainTextAndDecodesBase64Url" classname="com.chanuka.tally.ReceiptParsersTest" time="0.001"/>
+  <testcase name="unknownSenderReceiptIsNotConfident" classname="com.chanuka.tally.ReceiptParsersTest" time="0.0"/>
+  <testcase name="amountAfterNumber" classname="com.chanuka.tally.ReceiptParsersTest" time="0.0"/>
+  <testcase name="cbqCardAlert" classname="com.chanuka.tally.ReceiptParsersTest" time="0.001"/>
+  <testcase name="htmlFallbackStripsTags" classname="com.chanuka.tally.ReceiptParsersTest" time="0.001"/>
+  <testcase name="cbqAtmWithdrawalIsNotSpending" classname="com.chanuka.tally.ReceiptParsersTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

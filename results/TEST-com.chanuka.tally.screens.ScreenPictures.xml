@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.chanuka.tally.screens.ScreenPictures" tests="42" skipped="0" failures="0" errors="0" timestamp="2026-12-19T05:35:08.804Z" hostname="runnervmee2he" time="27.91">
+  <properties/>
+  <testcase name="chatTalkLight" classname="com.chanuka.tally.screens.ScreenPictures" time="8.394"/>
+  <testcase name="reviewDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.954"/>
+  <testcase name="scanSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.599"/>
+  <testcase name="activityChipLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.632"/>
+  <testcase name="gmailErrorBanner" classname="com.chanuka.tally.screens.ScreenPictures" time="0.499"/>
+  <testcase name="wholeAppDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.856"/>
+  <testcase name="editPaymentSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.616"/>
+  <testcase name="activityEmpty" classname="com.chanuka.tally.screens.ScreenPictures" time="0.333"/>
+  <testcase name="activityLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.433"/>
+  <testcase name="chatWelcomeDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.507"/>
+  <testcase name="designLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.356"/>
+  <testcase name="subscriptionsEmpty" classname="com.chanuka.tally.screens.ScreenPictures" time="0.335"/>
+  <testcase name="subscriptionsLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.47"/>
+  <testcase name="budgetsSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.586"/>
+  <testcase name="settingsLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.382"/>
+  <testcase name="homeDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.602"/>
+  <testcase name="homeYear" classname="com.chanuka.tally.screens.ScreenPictures" time="0.454"/>
+  <testcase name="splitSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.461"/>
+  <testcase name="duplicatesDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.49"/>
+  <testcase name="accountsEmpty" classname="com.chanuka.tally.screens.ScreenPictures" time="0.335"/>
+  <testcase name="accountsLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.396"/>
+  <testcase name="addSpendSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.393"/>
+  <testcase name="goalSet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.4"/>
+  <testcase name="depositSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.398"/>
+  <testcase name="chatTalkDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.533"/>
+  <testcase name="settingsDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.513"/>
+  <testcase name="activityChipDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.518"/>
+  <testcase name="accountSheet" classname="com.chanuka.tally.screens.ScreenPictures" time="0.412"/>
+  <testcase name="accountsDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.524"/>
+  <testcase name="subscriptionsDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.51"/>
+  <testcase name="reviewLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.323"/>
+  <testcase name="chatDoneLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.5"/>
+  <testcase name="monthlyCards" classname="com.chanuka.tally.screens.ScreenPictures" time="0.289"/>
+  <testcase name="duplicatesLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.374"/>
+  <testcase name="chatNoKey" classname="com.chanuka.tally.screens.ScreenPictures" time="0.302"/>
+  <testcase name="activityDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.59"/>
+  <testcase name="homeEmptyConnected" classname="com.chanuka.tally.screens.ScreenPictures" time="0.566"/>
+  <testcase name="wholeAppLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.5"/>
+  <testcase name="chatWelcomeLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.396"/>
+  <testcase name="lockDark" classname="com.chanuka.tally.screens.ScreenPictures" time="0.501"/>
+  <testcase name="homeEmpty" classname="com.chanuka.tally.screens.ScreenPictures" time="0.305"/>
+  <testcase name="homeLight" classname="com.chanuka.tally.screens.ScreenPictures" time="0.369"/>
+  <system-out><![CDATA[Roborazzi: It seems that there are multiple windows.We capture all windows using captureScreenRoboImage(). We can add a flag to disable this behavior so please let us know if you need it.
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

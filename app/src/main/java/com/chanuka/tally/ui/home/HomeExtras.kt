@@ -232,14 +232,18 @@ fun MonthlySavingCard(modifier: Modifier = Modifier, onEdit: () -> Unit) {
             when {
                 m.reached -> "Goal kept so far"
                 m.onPace -> "On pace"
-                else -> "Behind by ${shown(m.expected - m.saved)}"
+                else -> "Behind by ${shown(m.expected - m.saved.coerceAtLeast(0.0))}"
             },
             ink = if (good) c.goodInk else c.warnInk, bg = if (good) c.goodBg else c.warnBg,
             icon = if (good) Lucide.CircleCheck else Lucide.Info,
         )
         Text(
-            "${shown(m.moneyIn)} in, ${shown(m.spent)} spent. " +
-                if (m.reached) "You can still spend ${shown(m.canSpend)} and keep it." else "${m.daysLeft} ${if (m.daysLeft == 1) "day" else "days"} left this month.",
+            (if (m.moneyIn <= 0) "No money in yet this month, ${shown(m.spent)} spent. " else "${shown(m.moneyIn)} in, ${shown(m.spent)} spent. ") +
+                when {
+                    m.reached -> "You can still spend ${shown(m.canSpend)} and keep it."
+                    m.saved < 0 -> "You've spent ${shown(-m.saved)} more than came in."
+                    else -> "${m.daysLeft} ${if (m.daysLeft == 1) "day" else "days"} left this month."
+                },
             style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(top = 8.dp),
         )
         if (tally.incomes.isEmpty()) Text("Add your salary in Accounts so Tally can see money coming in.", style = MaterialTheme.typography.bodySmall, color = c.warnInk, modifier = Modifier.padding(top = 4.dp))

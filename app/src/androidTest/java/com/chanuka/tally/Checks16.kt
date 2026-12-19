@@ -228,9 +228,10 @@ class Checks16 {
     // ---- Monthly saving goal ----
 
     @Test fun theMonthlyGoalIsSetOnHome(): Unit = runBlocking {
-        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Save each month"))
+        // Home's own list is the one that scrolls to an item (other rows only scroll sideways).
+        waitFor(androidx.compose.ui.test.hasScrollToIndexAction())
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Save each month"))
         waitFor(hasText("Save each month"))
-        rule.onAllNodes(hasText("Set up") and hasClickAction()).fetchSemanticsNodes()
         repo.setMonthlyGoal(Book.Personal, 2000.0)
         assertEquals(2000.0, repo.monthlyGoals.value[Book.Personal]!!, 0.001)
         waitFor(hasText("this month", substring = true))

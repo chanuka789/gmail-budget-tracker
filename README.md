@@ -4,7 +4,7 @@
 
 Open **Settings → Transaction sources**. Email is the default. Select Off to pause automatic imports while keeping manual entry. Switching sources preserves existing transactions. Pausing email does not disconnect Google Drive.
 
-For SMS, enter the exact bank sender ID or phone number, configure a DeepSeek API key, select SMS, review the disclosure and grant Android permission. Android delivers incoming SMS events to the receiver. Tally checks the sender before processing the body. It does not request inbox access. Some devices and installers restrict RECEIVE_SMS. Sender names can be spoofed.
+For SMS, choose one or more banks from the inbox picker or enter the exact sender ID or phone number, configure a DeepSeek API key, select SMS, review the disclosure and grant Android permission. Android delivers incoming SMS events to the receiver. Tally checks the sender before processing the body. The optional picker requests READ_SMS and queries only the address column of received texts. It does not import old payments. Some devices and installers restrict SMS permissions. Sender names can be spoofed.
 
 Tally filters common authentication and promotional messages locally. It masks long numbers and sends candidate financial text to DeepSeek for classification, which can incur API charges. Filters can miss sensitive details. Processing requires a network connection and Android can defer it. Only confirmed transactions with a matching amount and currency are imported. Unsupported formats can be skipped. Review results against your bank statement.
 

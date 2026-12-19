@@ -33,9 +33,19 @@ fun ImportScreen(back: () -> Unit, history: () -> Unit) {
     var sender by rememberSaveable { mutableStateOf("") }
     var sheet by rememberSaveable { mutableStateOf("") }
     var denied by rememberSaveable { mutableStateOf(false) }
+    val inbox = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        sheet = if (granted) "picker" else "inboxDenied"
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         denied = !granted
         if (granted && senders.isNotEmpty() && tally.ai !is AiState.NoKey) repo.selectImport(ImportMode.SMS)
+    }
+    if (sheet == "picker") {
+        SenderPicker(senders, { sheet = "" }) { chosen ->
+            config.update(mode, senders + chosen)
+            sheet = ""
+        }
+        return
     }
     LazyColumn(Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth).imePadding(), contentPadding = ScreenPaddingValues,
         verticalArrangement = Arrangement.spacedBy(Tally.Gap)) {
@@ -68,7 +78,8 @@ fun ImportScreen(back: () -> Unit, history: () -> Unit) {
         item {
             TallyCard {
                 Text("Approved SMS senders", style = MaterialTheme.typography.titleLarge, color = c.ink)
-                Text("Enter the exact sender ID or phone number shown in Messages, including the country code. Use only trusted bank senders. Sender IDs can be spoofed.", color = c.soft)
+                Text("Choose one or more senders from your inbox or enter the exact sender ID or phone number. Use only trusted bank senders. Sender IDs can be spoofed.", color = c.soft)
+                SecondaryButton("Choose from inbox", { sheet = "inbox" }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
                 senders.sorted().forEach { id ->
                     androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(id, Modifier.weight(1f), color = c.ink)
@@ -92,6 +103,16 @@ fun ImportScreen(back: () -> Unit, history: () -> Unit) {
         }
     }
     if (sheet == "key") DeepSeekKeySheet { sheet = "" }
+    if (sheet == "inbox") TallySheet({ sheet = "" }, "Choose from your inbox") {
+        Text("Android requires permission to read SMS. For this list, Tally requests only sender addresses from received texts. It does not retrieve old message bodies or send this list to DeepSeek. Only senders you add are saved.", color = c.ink)
+        Text("This does not import past payments. You can also type a sender without giving inbox access.", Modifier.padding(vertical = 12.dp), color = c.soft)
+        PrimaryButton("Show senders", { sheet = ""; inbox.launch(Manifest.permission.READ_SMS) }, Modifier.fillMaxWidth())
+        SecondaryButton("Cancel", { sheet = "" })
+    }
+    if (sheet == "inboxDenied") TallySheet({ sheet = "" }, "Inbox access unavailable") {
+        Text("Enter your bank sender manually, or check the SMS permission under Android Settings → Apps → Tally.", color = c.ink)
+        SecondaryButton("Enter manually", { sheet = "" })
+    }
     if (sheet == "consent") TallySheet({ sheet = "" }, "Allow SMS analysis?") {
         Text("Android delivers incoming SMS events to Tally even when closed. Tally checks the sender first and ignores all other senders. It does not scan your inbox.", color = c.ink)
         Text("For approved senders, Tally filters common verification codes and masks long numbers. Filtering can miss sensitive details. DeepSeek receives the remaining financial text, including amounts and merchants. Accepted messages are saved with transactions and included in your backups.", Modifier.padding(vertical = 14.dp), color = c.soft)
@@ -134,4 +155,56 @@ fun MessagesScreen(back: () -> Unit) {
         }
     }
     selected?.let { com.chanuka.tally.ui.transactions.PaymentDetailsSheet(it) { selected = null } }
+}
+
+@Composable
+private fun SenderPicker(approved: Set<String>, back: () -> Unit, add: (Set<String>) -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = back)
+    val c = LocalTallyColors.current
+    val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
+    var addresses by remember { mutableStateOf<List<String>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(resolver) {
+        try {
+            addresses = com.chanuka.tally.data.inboxSenders(resolver)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val visible = remember(addresses, query) {
+        addresses.orEmpty().filter { it.contains(SmsPolicy.sender(query), ignoreCase = true) }
+    }
+    Column(Modifier.fillMaxSize().widthIn(max = Tally.MaxWidth).imePadding().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScreenTitle("Senders", eyebrow = "SMS inbox · recent first", leading = { CircleButton(Lucide.ArrowLeft, "Cancel", back) }) {}
+        TallyField(query, { query = it }, "Search sender ID or number")
+        Text("Select trusted bank senders. Only future SMS will be analysed in SMS mode.", color = c.soft)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (visible.isEmpty()) item {
+                Text(when {
+                    failed -> "Could not open the inbox. Go back to enter a sender manually."
+                    addresses == null -> "Loading sender names…"
+                    addresses?.isEmpty() == true -> "No received SMS found. Go back to enter a sender."
+                    else -> "No matching senders"
+                }, color = c.soft)
+            }
+            items(visible, key = { it }) { id ->
+                val existing = id in approved
+                val toggle: () -> Unit = { if (!existing) chosen = if (id in chosen) chosen - id else chosen + id }
+                TallyCard(padding = 8.dp, onClick = toggle) {
+                    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(existing || id in chosen, { toggle() }, enabled = !existing)
+                        Text(id, Modifier.weight(1f), color = c.ink)
+                        if (existing) Text("Approved", color = c.soft)
+                    }
+                }
+            }
+        }
+        PrimaryButton(if (chosen.isEmpty()) "Select senders" else "Add selected (${chosen.size})",
+            { add(chosen) }, Modifier.fillMaxWidth().navigationBarsPadding(), enabled = chosen.isNotEmpty())
+    }
 }

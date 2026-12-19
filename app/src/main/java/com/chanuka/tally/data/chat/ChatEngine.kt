@@ -84,7 +84,7 @@ class ChatEngine(
         history += buildJsonObject {
             put("role", "user")
             if (jpegs.isEmpty()) put("content", words)
-            else put("content", com.chanuka.tally.data.ai.DeepSeekApi.imageContent(words + "\n(Receipt attached. Read it and use add_payment.)", jpegs))
+            else put("content", com.chanuka.tally.data.ai.DeepSeekApi.imageContent(words + "\n(A picture is attached. A receipt is added with add_payment; a fixed deposit with add_fixed_deposit, after asking which account the money came from.)", jpegs))
         }
         think()
     }
@@ -224,6 +224,11 @@ class ChatEngine(
             - Salary and other money received, and transfers between the user's own accounts (like CBQ to Nations Trust), are in get_money_in. They are never spending.
             - When you list single payments, write money out with a minus, like -QAR 8.95, and money in or a refund with a plus, like +QAR 6,000.00. Transfers between the user's own accounts and cash from an ATM are moves, not spending: call them a transfer.
             - Refunds are money back for an earlier payment: they lower that category's spending.
+            - A fixed deposit is never a payment: add it with add_fixed_deposit (it goes under Accounts), also from a screenshot of the deposit.
+              First ask which of the user's accounts the money came from (name them from get_accounts), so Tally takes it off that balance,
+              or whether it was already gone from their balances, unless the user already said. get_fixed_deposits lists them.
+            - A monthly saving goal (save an amount every month) is set with set_monthly_saving_goal; get_monthly_saving_goal says how this month is going.
+              The savings goal (an amount by a date) is set with set_savings_goal.
             - Tally learns from the user's edits (renaming a shop, its category, side, account, note or a split) and does the same next time.
             - If something can't be done in Tally, say so plainly.
             Categories: ${com.chanuka.tally.domain.Category.entries.joinToString(", ") { it.label }}.

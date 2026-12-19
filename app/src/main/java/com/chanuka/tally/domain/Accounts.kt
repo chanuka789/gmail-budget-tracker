@@ -41,6 +41,11 @@ data class Deposit(
     val start: LocalDate,
     val maturity: LocalDate,
     val interestType: InterestType = InterestType.AtMaturity,
+    /**
+     * The account the money came out of on the start date, or null when it was already gone from your balances
+     * (an older deposit). A deposit is never a payment: it moves money from that account into the deposit.
+     */
+    val fromAccountId: Long? = null,
 )
 
 data class Income(
@@ -121,6 +126,7 @@ object Money {
         today: LocalDate = LocalDate.now(),
         accounts: List<Account> = listOf(account),
         until: java.time.LocalDateTime? = null,
+        deposits: List<Deposit> = emptyList(),
     ): Double {
         val since = purchases.filter { !it.date.isBefore(account.openingDate) && !it.date.isAfter(today) &&
             (until == null || !it.date.atTime(it.time).isAfter(until)) }
@@ -132,7 +138,11 @@ object Money {
         val cashIn = if (account.kind == AccountKind.Cash) {
             since.filter { it.isWithdrawal && it.kind == MoveKind.Spend && it.currency != "LKR" }.sumOf { convert(it.amount, "QAR", account.currency, rates) }
         } else 0.0
-        return account.openingBalance + incomeIn + received + cashIn - out
+        // A fixed deposit takes its money off the account it came from on its start date.
+        val toDeposits = deposits.filter { d -> d.fromAccountId == account.id && !d.start.isBefore(account.openingDate) &&
+            !d.start.isAfter(today) && (until == null || !d.start.atStartOfDay().isAfter(until)) }
+            .sumOf { convert(it.principal, it.currency, account.currency, rates) }
+        return account.openingBalance + incomeIn + received + cashIn - out - toDeposits
     }
 
     /** Payments that came from an email but land on no account, for you to place. */
@@ -146,12 +156,12 @@ object Money {
     }
 
     /** For each account, the newest balance a bank email gave, beside Tally's own at that moment. */
-    fun checks(accounts: List<Account>, purchases: List<Purchase>, incomes: List<Income>, rates: Map<String, Double>): List<Check> =
+    fun checks(accounts: List<Account>, purchases: List<Purchase>, incomes: List<Income>, rates: Map<String, Double>, deposits: List<Deposit> = emptyList()): List<Check> =
         accounts.filter { it.kind == AccountKind.Bank }.mapNotNull { a ->
             val last = purchases.filter { it.balanceAfter != null && accountOf(it, accounts)?.id == a.id && !it.date.isBefore(a.openingDate) }
                 .maxByOrNull { it.date.atTime(it.time) } ?: return@mapNotNull null
             val at = last.date.atTime(last.time)
-            Check(a, last.balanceAfter!!, balance(a, purchases, incomes, rates, last.date, accounts, until = at), at)
+            Check(a, last.balanceAfter!!, balance(a, purchases, incomes, rates, last.date, accounts, until = at, deposits = deposits), at)
         }
 
     /** Interest earned from start to [on] (capped at maturity), in the deposit's currency. */

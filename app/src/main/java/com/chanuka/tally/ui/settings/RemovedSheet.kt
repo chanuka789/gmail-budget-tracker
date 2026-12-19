@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,7 +27,7 @@ private val day = DateTimeFormatter.ofPattern("d MMM yyyy")
 internal fun RemovedSheet(onDone: () -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val deleted = tally.setAside.filter { it.reason == "deleted" }
     TallySheet(onDone, title = "Removed payments", subtitle = "Nothing here counts in your totals. Undo or Restore puts it back.") {

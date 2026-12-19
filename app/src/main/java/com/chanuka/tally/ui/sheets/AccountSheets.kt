@@ -7,13 +7,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import com.chanuka.tally.ui.theme.LocalTallyColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -44,7 +45,7 @@ private fun fmt(v: Double) = if (v == 0.0) "" else if (v % 1.0 == 0.0) "%.0f".fo
 @Composable
 fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val isCash = existing?.kind == AccountKind.Cash
     var name by remember { mutableStateOf(existing?.name ?: "") }
@@ -139,7 +140,7 @@ fun AccountSheet(existing: Account?, onDismiss: () -> Unit) {
 @Composable
 fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     var bank by remember { mutableStateOf(existing?.bank ?: "") }
     var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
     var principal by remember { mutableStateOf(existing?.let { fmt(it.principal) } ?: "") }
@@ -147,6 +148,9 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
     var start by remember { mutableStateOf(existing?.start ?: LocalDate.now()) }
     var end by remember { mutableStateOf(existing?.maturity ?: LocalDate.now().plusYears(1)) }
     var type by remember { mutableStateOf(existing?.interestType ?: InterestType.AtMaturity) }
+    // Where the money came from: an account (its balance drops on the start date) or none (an older deposit). You pick.
+    val sources = tally.allAccounts.filter { !it.company }
+    var from by remember { mutableStateOf<Long?>(existing?.let { it.fromAccountId ?: NO_DEDUCTION }) }
     val p = parseAmount(principal)
     val r = com.chanuka.tally.domain.Amounts.read(rate, allowZero = true)?.takeIf { it in 0.0..100.0 }
     val preview = if (p != null && r != null && end.isAfter(start)) Deposit(0, bank, currency, p, r, start, end, type) else null
@@ -156,11 +160,12 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
         p == null -> "Add the amount deposited."
         r == null -> "Add the interest rate, between 0 and 100."
         !end.isAfter(start) -> "The maturity date has to be after the start date."
+        from == null -> "Pick where the money came from."
         else -> null
     }
 
     TallySheet(onDismiss) {
-        SheetTitle(if (existing == null) "Add a fixed deposit" else "Edit deposit", "You get a reminder a week before it matures.")
+        SheetTitle(if (existing == null) "Add a fixed deposit" else "Edit deposit", "It's kept under Accounts, not as a payment. You get a reminder a week before it matures.")
         TallyField(bank, { bank = it }, "Bank", hint = "e.g. CBQ")
         Spacer(Modifier.height(2.dp))
         FieldLabel("Currency")
@@ -178,6 +183,20 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InterestType.entries.forEach { t -> Choice(t.label, t == type, { type = t }) }
         }
+        Spacer(Modifier.height(2.dp))
+        FieldLabel("Money came from")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            sources.forEach { a -> Choice(a.name, from == a.id, { from = a.id }) }
+            Choice("No deduction", from == NO_DEDUCTION, { from = NO_DEDUCTION })
+        }
+        Text(
+            when (val f = from) {
+                null -> "Tally takes the amount off the account you pick, on the start date."
+                NO_DEDUCTION -> "No balance changes. Pick this for an older deposit your balances already leave out."
+                else -> "${sources.firstOrNull { it.id == f }?.name ?: "That account"} goes down by the amount on the start date."
+            },
+            style = MaterialTheme.typography.bodySmall, color = LocalTallyColors.current.soft, modifier = Modifier.padding(top = 6.dp),
+        )
         if (preview != null) {
             Spacer(Modifier.height(2.dp))
             Text(
@@ -190,7 +209,7 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
         PrimaryButton("Save", {
             tried = true
             if (missing != null) return@PrimaryButton
-            val d = Deposit(existing?.id ?: 0, bank.trim(), currency, p ?: 0.0, r ?: 0.0, start, end, type)
+            val d = Deposit(existing?.id ?: 0, bank.trim(), currency, p ?: 0.0, r ?: 0.0, start, end, type, from?.takeIf { it != NO_DEDUCTION })
             scope.launch { tally.repo?.saveDeposit(d) }
             onDismiss()
         }, Modifier.fillMaxWidth())
@@ -202,11 +221,14 @@ fun DepositSheet(existing: Deposit?, onDismiss: () -> Unit) {
     }
 }
 
+/** "No deduction" on a deposit: no account's balance changes. */
+private const val NO_DEDUCTION = -2L
+
 /** Salary or other money that comes in every month. */
 @Composable
 fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val banks = tally.accounts.filter { it.id > 0 }
     var name by remember { mutableStateOf(existing?.name ?: "Salary") }
     var amount by remember { mutableStateOf(existing?.let { fmt(it.amount) } ?: "") }
@@ -268,7 +290,7 @@ fun IncomeSheet(existing: Income?, onDismiss: () -> Unit) {
 @Composable
 fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var amount by remember { mutableStateOf(existing?.let { fmt(it.amount) } ?: "") }
     var currency by remember { mutableStateOf(existing?.currency ?: "QAR") }
@@ -336,7 +358,7 @@ fun SubscriptionSheet(existing: Subscription?, onDismiss: () -> Unit) {
 @Composable
 fun RatesSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val boxes = remember { Currency.supported.filter { it != "QAR" }.associateWith { mutableStateOf("") } }
     TallySheet(onDismiss) {

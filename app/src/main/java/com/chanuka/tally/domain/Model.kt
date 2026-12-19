@@ -94,6 +94,8 @@ data class Purchase(
     val balanceAfter: Double? = null,
     /** Why Tally wants you to look at this payment. */
     val checkReason: String? = null,
+    /** The payment (or ATM withdrawal) this one is a part of, when it was split. */
+    val splitFrom: Long? = null,
 ) {
     val book: Book get() = if (company) Book.Company else Book.Personal
 }

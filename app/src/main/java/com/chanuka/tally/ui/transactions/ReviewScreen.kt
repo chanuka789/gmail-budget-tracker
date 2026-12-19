@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 fun ReviewScreen(onBack: () -> Unit, onDuplicates: () -> Unit, onAccounts: () -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var open by remember { mutableStateOf<Purchase?>(null) }
     var deleting by remember { mutableStateOf<Purchase?>(null) }

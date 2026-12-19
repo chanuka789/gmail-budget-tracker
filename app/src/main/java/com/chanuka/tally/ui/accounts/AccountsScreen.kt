@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chanuka.tally.domain.Account
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.chanuka.tally.ui.components.*
 import com.chanuka.tally.domain.AccountKind
@@ -132,10 +131,10 @@ fun AccountsScreen(onBack: () -> Unit) {
             }
         }
         // The bank's own balance, from its latest email, beside Tally's at that moment.
-        val checks = com.chanuka.tally.domain.Money.checks(tally.allAccounts, tally.allPurchases, tally.allIncomes, tally.rates).filter { it.off && it.account.company == tally.isCompany }
+        val checks = com.chanuka.tally.domain.Money.checks(tally.allAccounts, tally.allPurchases, tally.allIncomes, tally.rates, tally.depositsAll).filter { it.off && it.account.company == tally.isCompany }
         items(checks.size, key = { "bal" + checks[it].account.id }) { i ->
             val k = checks[i]
-            val scope = rememberCoroutineScope()
+            val scope = com.chanuka.tally.ui.rememberAppScope()
             val snackbar = com.chanuka.tally.ui.LocalSnackbar.current
             TallyBanner(
                 "${k.account.name} doesn't match your bank",
@@ -216,7 +215,8 @@ fun AccountsScreen(onBack: () -> Unit) {
                     Column(Modifier.pressable { if (d.id > 0) sheet = d }) {
                         ListRow(
                             d.bank,
-                            subtitle = "${d.ratePercent}% a year · " + if (left == 0L) "matured" else "matures ${d.maturity.format(dateFormat)}",
+                            subtitle = "${d.ratePercent}% a year · " + (if (left == 0L) "matured" else "matures ${d.maturity.format(dateFormat)}") +
+                                (tally.allAccounts.firstOrNull { it.id == d.fromAccountId }?.let { " · from ${it.name}" } ?: ""),
                             subtitleColor = if (left in 0..7) c.warnInk else null,
                             leading = { IconTile(Lucide.Vault) },
                             value = amt(d.currency, d.principal + Money.interestTo(d, today)),
@@ -259,7 +259,7 @@ private fun ordinal(n: Int) = "$n" + when {
 private fun MoveToCheck(p: com.chanuka.tally.domain.Purchase, modifier: Modifier = Modifier) {
     val tally = LocalTally.current
     val c = LocalTallyColors.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = com.chanuka.tally.ui.LocalSnackbar.current
     val repo = tally.repo
     val incoming = p.kind == com.chanuka.tally.domain.MoveKind.In
@@ -290,7 +290,18 @@ private fun MoveToCheck(p: com.chanuka.tally.domain.Purchase, modifier: Modifier
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (salary != null) com.chanuka.tally.ui.transactions.FilterChip("Yes, my ${salary.name}", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.IsSalary, salary, "Joined to your ${salary.name}, counted once") }
             if (incoming) com.chanuka.tally.ui.transactions.FilterChip("From my other account", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.OwnTransfer, msg = "Marked as your own transfer") }
-            else com.chanuka.tally.ui.transactions.FilterChip("To my own account", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.OwnTransfer, msg = "Marked as your own transfer") }
+            else {
+                // Money sent home: say which of your accounts it went to, and Tally adds it arriving there.
+                val src = com.chanuka.tally.domain.Money.accountOf(p, tally.allAccounts)?.id
+                val targets = tally.allAccounts.filter { it.kind == com.chanuka.tally.domain.AccountKind.Bank && it.id != src && it.company == p.company }
+                    .sortedBy { if (it.currency != p.currency) 0 else 1 }.take(3)
+                targets.forEach { acc ->
+                    com.chanuka.tally.ui.transactions.FilterChip("To ${acc.name}", false) {
+                        scope.launch { repo?.sentTo(p, acc); snackbar.showSnackbar("Added it arriving in ${acc.name}") }
+                    }
+                }
+                if (targets.isEmpty()) com.chanuka.tally.ui.transactions.FilterChip("To my own account", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.OwnTransfer, msg = "Marked as your own transfer") }
+            }
             if (incoming) com.chanuka.tally.ui.transactions.FilterChip("Other money in", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.OtherMoney, msg = "Kept as money received") }
             else com.chanuka.tally.ui.transactions.FilterChip("It was a payment", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.WasPayment, msg = "Moved to your spending") }
             com.chanuka.tally.ui.transactions.FilterChip("Not mine", false) { answer(com.chanuka.tally.data.TallyRepository.MoveAnswer.NotMine, msg = "Removed") }

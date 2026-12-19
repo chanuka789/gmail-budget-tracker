@@ -33,6 +33,8 @@ object Verify {
         return when {
             // Neither found money moving.
             a == null && (rule == null || (aiSaysNo && !rule.confident)) -> Outcome(null)
+            // A friend paying you back, or money sent home through an exchange: the email says it plainly.
+            rule != null && ReceiptParsers.certain(rule, newest) -> Outcome(rule.copy(balance = rule.balance ?: balance))
             // DeepSeek says no, the fixed reader was sure: kept, but you check it.
             a == null && aiSaysNo -> Outcome(rule!!.copy(confident = false), "Tally's AI wasn't sure this is a payment")
             // DeepSeek's answer couldn't be read: the fixed reader's result stands as it was.

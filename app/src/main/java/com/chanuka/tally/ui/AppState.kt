@@ -33,6 +33,10 @@ data class TallyState(
     val budgets: Map<Category, Double> = emptyMap(),
     val accounts: List<Account> = emptyList(),
     val deposits: List<Deposit> = emptyList(),
+    /** Every fixed deposit, for the balances of the accounts their money came from. */
+    val depositsAll: List<Deposit> = emptyList(),
+    /** How much to save each month on this side, in QAR, if set. */
+    val monthlyGoal: Double? = null,
     val incomes: List<Income> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val goal: com.chanuka.tally.domain.SavingsGoal? = null,
@@ -61,7 +65,7 @@ data class TallyState(
 
     private val balances = HashMap<Account, Double>()
     /** Worked out once per account for this state, not on every redraw. */
-    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, allPurchases, allIncomes, rates, today, allAccounts) } }
+    fun balance(a: Account): Double = synchronized(balances) { balances.getOrPut(a) { Money.balance(a, allPurchases, allIncomes, rates, today, allAccounts, deposits = depositsAll) } }
     /** Incomes of both sides, for balances. */
     val allIncomes: List<Income> get() = incomesAll ?: incomes
     val allAccounts: List<Account> get() = accountsAll ?: accounts

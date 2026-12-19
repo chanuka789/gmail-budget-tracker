@@ -54,7 +54,12 @@ object AiText {
         - A bank card alert like "was used for CAD 1.50 at PATREON ... Balance: QAR 962.04" is a payment of CAD 1.50.
           The "Balance", "Updated balance" or "Available balance" figure is what is left in the account; it is never the amount.
           Keep the currency the payment was made in.
-        - Cash taken out at an ATM or an exchange house cash machine (for example "City Exchange") is is_atm_withdrawal true.
+        - Cash taken out at an ATM or at City Exchange is is_atm_withdrawal true.
+        - A card payment at a money exchange or remittance company (like "Unimoni Exchange", "Al Zaman Exchange",
+          "Lulu Exchange" or "Western Union") is money the user sent home to their own account: direction "sent",
+          is_receipt false, is_atm_withdrawal false, merchant is the exchange company. City Exchange is cash, as above.
+        - "Someone paid you" or "sent you" (for example Splitwise's "Hasitha paid you QAR23.77") is money the user got:
+          direction "received", is_receipt false, merchant is the person who paid.
         - Only the newest message counts. Older alerts quoted below it are other payments.
         - One-time passwords, login codes, balance-only notices and statements are direction "none".
         Read the whole email carefully and think it through before you answer. Then reply with the JSON only.

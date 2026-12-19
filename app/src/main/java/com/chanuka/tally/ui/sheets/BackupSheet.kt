@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ fun BackupSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val tally = LocalTally.current
     val c = LocalTallyColors.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val box = remember { SecretBox(context) }
     var hasPhrase by remember { mutableStateOf(box.has(SecretBox.BACKUP_PHRASE)) }

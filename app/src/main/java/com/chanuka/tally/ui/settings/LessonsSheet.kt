@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,7 +22,7 @@ import kotlinx.coroutines.launch
 internal fun LessonsSheet(onDone: () -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     TallySheet(onDone, title = "What Tally learned", subtitle = "From your edits. Tally uses these on new payments from each shop, and every change it makes can be undone on the payment.") {
         if (tally.lessons.isEmpty()) {

@@ -109,6 +109,7 @@ object DriveBackup {
         "book", "company_name", "company_currency", "company_registration", "company_merchants", "custom_categories",
         "kept_apart_pairs", "ignored_subscriptions", "sent_alerts", "goal_name", "goal_target", "goal_start", "goal_by", "goal_saved",
         "cash_places_kept", "ai_duplicate_views", "duplicates_cleaned_1_5", "bank_amounts_fixed_1_5", "uber_from_cbq_1_5", "moves_reconciled_id",
+        "remit_from_cbq_1_6", "kind_kept_by_you", "monthly_saving_goal_Personal", "monthly_saving_goal_Company",
     )
 
     private suspend fun token(context: Context): String = when (val r = GoogleAuth.authorize(context)) {

@@ -62,7 +62,7 @@ internal fun PaidFromCard(p: Purchase, onPick: () -> Unit) {
 internal fun AccountPickerSheet(p: Purchase, onDone: () -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val accounts = tally.allAccounts.sortedWith(compareBy({ it.company != p.company }, { it.kind == AccountKind.Cash }, { it.name }))
     val now = Money.accountOf(p, tally.allAccounts)
@@ -99,7 +99,7 @@ internal fun EmailSheet(p: Purchase, onDone: () -> Unit) {
     val tally = LocalTally.current
     val context = LocalContext.current
     val snackbar = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     var state by remember { mutableStateOf<Pair<com.chanuka.tally.domain.parse.EmailIn, String?>?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(p.id) {
@@ -167,7 +167,7 @@ fun openInGmail(context: android.content.Context, messageId: String, account: St
 @Composable
 internal fun MakeSubscriptionSheet(p: Purchase, onDone: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val cycles = listOf("Monthly", "Yearly", "Weekly")
     var cycle by remember { mutableIntStateOf(0) }
@@ -190,7 +190,7 @@ internal fun MakeSubscriptionSheet(p: Purchase, onDone: () -> Unit) {
 internal fun DeleteSheet(p: Purchase, onDone: (deleted: Boolean) -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val fromEmail = p.gmailId != null && Source.Email in p.sources
     var never by remember { mutableStateOf(false) }
@@ -237,7 +237,7 @@ private data class SplitDraft(val category: com.chanuka.tally.domain.Category, v
 internal fun SplitSheet(p: Purchase, onDone: (split: Boolean) -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val total = p.originalAmount
     val money = { v: Double -> "${p.currency} ${"%,.2f".format(v)}" }
@@ -311,7 +311,7 @@ internal fun SplitSheet(p: Purchase, onDone: (split: Boolean) -> Unit) {
 @Composable
 internal fun ChangedByTally(p: Purchase, onUndone: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val s = tally.setAside.firstOrNull { it.keptId == p.id && it.reason in setOf("learned", "corrected", "cash", "split") } ?: return
     val (title, body) = when (s.reason) {
@@ -325,4 +325,62 @@ internal fun ChangedByTally(p: Purchase, onUndone: () -> Unit) {
         scope.launch { tally.repo?.restore(s.id); snackbar.showSnackbar("Put back as it was") }
         onUndone()
     })
+}
+
+/**
+ * Changes a payment's name, amount, currency and date, and whether it's money out (minus) or money in (plus).
+ * Typing a minus or plus in front of the amount picks the side too.
+ */
+@Composable
+internal fun EditPaymentSheet(p: Purchase, onDone: (saved: Boolean) -> Unit) {
+    val tally = LocalTally.current
+    val c = LocalTallyColors.current
+    val scope = com.chanuka.tally.ui.rememberAppScope()
+    val snackbar = LocalSnackbar.current
+    val move = p.isWithdrawal || p.transferId != null
+    var name by remember(p.id) { mutableStateOf(p.merchant) }
+    var amount by remember(p.id) { mutableStateOf(String.format(java.util.Locale.US, "%.2f", kotlin.math.abs(p.originalAmount))) }
+    var moneyIn by remember(p.id) { mutableStateOf(isMoneyIn(p)) }
+    var currency by remember(p.id) { mutableStateOf(p.currency) }
+    var date by remember(p.id) { mutableStateOf(p.date) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val typed = amount.trim()
+    val value = com.chanuka.tally.domain.Amounts.read(typed.removePrefix("+").removePrefix("-").removePrefix("−").trim())
+    TallySheet({ onDone(false) }, title = "Edit payment", subtitle = if (move) "A move between your own money keeps its kind; you can change the amount and date." else "Minus is money out, plus is money in.") {
+        com.chanuka.tally.ui.sheets.TallyField(name, { name = it }, "Name")
+        Spacer(Modifier.height(10.dp))
+        com.chanuka.tally.ui.sheets.TallyField(amount, {
+            amount = it
+            // A sign typed in front picks the side.
+            if (!move) when (it.trim().firstOrNull()) { '-', '−' -> moneyIn = false; '+' -> moneyIn = true }
+        }, "Amount", number = true, error = if (typed.isNotBlank() && value == null) "Type a number, like 23.77" else null)
+        if (!move) {
+            Spacer(Modifier.height(10.dp))
+            com.chanuka.tally.ui.sheets.FieldLabel("Which way")
+            Segmented(listOf("− Money out", "+ Money in"), if (moneyIn) 1 else 0, { moneyIn = it == 1 })
+            Text(
+                if (moneyIn) (if (p.amount < 0) "A refund: money back that lowers ${p.category.label}." else "Money you received. It's not spending and adds to the account.")
+                else "Money you spent. It counts in ${p.category.label} and comes off the account.",
+                style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        if (currency in com.chanuka.tally.domain.Currency.supported) {
+            com.chanuka.tally.ui.sheets.FieldLabel("Currency")
+            com.chanuka.tally.ui.sheets.CurrencyChoices(currency) { currency = it }
+        } else Text("Currency: $currency", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+        Spacer(Modifier.height(10.dp))
+        com.chanuka.tally.ui.sheets.DateLine("Date", date) { date = it }
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.dangerInk, modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(20.dp))
+        PrimaryButton("Save", {
+            val v = value ?: run { problem = "Type the amount, like 23.77"; return@PrimaryButton }
+            scope.launch {
+                runCatching { tally.repo?.editPayment(p, name, v, currency, date, moneyIn) }
+                    .onSuccess { snackbar.showSnackbar("Saved ${if (moneyIn && !move) "+" else "−"}$currency ${"%,.2f".format(v)}") }
+                    .onFailure { snackbar.showSnackbar(it.message ?: "That didn't save") }
+            }
+            onDone(true)
+        }, Modifier.fillMaxWidth(), enabled = value != null && name.isNotBlank())
+    }
 }

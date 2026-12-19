@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +41,7 @@ import java.time.LocalDate
 @Composable
 fun AddSpendSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var amount by remember { mutableStateOf("") }
     var currency by remember { mutableStateOf("QAR") }
@@ -101,7 +100,7 @@ fun AddSpendSheet(onDismiss: () -> Unit) {
 @Composable
 fun BudgetsSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val cur = com.chanuka.tally.domain.Display.currency
     // Budgets are kept in QAR and shown in the currency chosen in Settings.
@@ -132,7 +131,7 @@ fun BudgetsSheet(onDismiss: () -> Unit) {
 @Composable
 fun DeepSeekKeySheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var key by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
@@ -176,7 +175,7 @@ fun DeepSeekKeySheet(onDismiss: () -> Unit) {
 fun DeepSeekTestSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
     val c = com.chanuka.tally.ui.theme.LocalTallyColors.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val results = remember { androidx.compose.runtime.mutableStateListOf<com.chanuka.tally.data.TallyRepository.AiTestResult>() }
     var running by remember { mutableStateOf(false) }
     val total = com.chanuka.tally.domain.ai.SampleReceipts.all.size
@@ -219,7 +218,7 @@ fun DeepSeekTestSheet(onDismiss: () -> Unit) {
 @Composable
 fun ChangeCategorySheet(p: Purchase, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var pick by remember { mutableStateOf(p.category) }
     var always by remember { mutableStateOf(true) }
@@ -243,7 +242,7 @@ fun ChangeCategorySheet(p: Purchase, onDismiss: () -> Unit) {
 @Composable
 fun SplitCashSheet(w: Purchase, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val parts = remember { mutableStateListOf<Pair<Category, String>>(Category.Food to "") }
     val used = parts.sumOf { parseAmount(it.second) ?: 0.0 }

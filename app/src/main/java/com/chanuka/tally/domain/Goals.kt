@@ -28,7 +28,40 @@ data class GoalProgress(
     val noIncome: Boolean,
 )
 
+/**
+ * How a month is going against a monthly saving goal: money in this month (salary paydays so far and other money
+ * received) minus what was spent. [expected] is what an even pace would have saved by today.
+ */
+data class MonthSaving(
+    val target: Double,
+    val moneyIn: Double,
+    val spent: Double,
+    val expected: Double,
+    val daysLeft: Int,
+) {
+    val saved: Double get() = moneyIn - spent
+    val reached: Boolean get() = saved >= target
+    val onPace: Boolean get() = saved >= expected * 0.95
+    val fraction: Float get() = if (target <= 0) 0f else (saved / target).toFloat().coerceIn(0f, 1f)
+    /** What can still be spent this month and keep the goal. */
+    val canSpend: Double get() = (saved - target).coerceAtLeast(0.0)
+}
+
 object Savings {
+    /**
+     * This month against a monthly saving goal of [target] (QAR). [spending] is the side's spending; [received] is its
+     * money in that isn't a salary set up in Accounts (those come from [incomes]) or a transfer between your own accounts.
+     */
+    fun month(target: Double, spending: List<Purchase>, received: List<Purchase>, incomes: List<Income>, rates: Map<String, Double>, today: LocalDate): MonthSaving {
+        val m = YearMonth.from(today)
+        val first = m.atDay(1)
+        val salary = incomes.sumOf { i -> Money.paydays(i, today).count { !it.isBefore(first) } * Currency.toQar(i.amount, i.currency, rates) }
+        val other = received.filter { it.kind == MoveKind.In && it.incomeId == null && it.transferId == null && YearMonth.from(it.date) == m && !it.date.isAfter(today) }.sumOf { it.amount }
+        val spent = spending.filter { it.kind == MoveKind.Spend && !it.isWithdrawal && YearMonth.from(it.date) == m && !it.date.isAfter(today) }.sumOf { it.amount }
+        val days = m.lengthOfMonth()
+        return MonthSaving(target, salary + other, spent, target * today.dayOfMonth / days, days - today.dayOfMonth)
+    }
+
     fun progress(goal: SavingsGoal, purchases: List<Purchase>, incomes: List<Income>, rates: Map<String, Double>, today: LocalDate): GoalProgress {
         val end = if (today.isAfter(goal.by)) goal.by else today
         val incomeIn = incomes.sumOf { i ->

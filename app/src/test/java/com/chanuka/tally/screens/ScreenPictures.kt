@@ -39,6 +39,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.YearMonth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 /**
  * Renders every screen with sample data (tests only, never the app) and empty states, in light and dark, so the design can be checked
@@ -166,6 +168,15 @@ class ScreenPictures {
     @Test fun addSpendSheet() = shot("8_sheet_add_spend", false, sheet = true) { AddSpendSheet {} }
     @Test fun budgetsSheet() = shot("8_sheet_budgets", true, sheet = true) { BudgetsSheet {} }
     @Test fun accountSheet() = shot("8_sheet_account", false, sheet = true) { AccountSheet(null) {} }
+    @Test fun depositSheet() = shot("8_sheet_deposit", false, sheet = true) { com.chanuka.tally.ui.sheets.DepositSheet(null) {} }
+    @Test fun editPaymentSheet() = shot("8_sheet_edit_payment", true, sheet = true) {
+        com.chanuka.tally.ui.transactions.EditPaymentSheet(sample.purchases.first()) {}
+    }
+    @Test fun monthlyCards() = shot("1d_monthly_goal", false, state = sample.copy(monthlyGoal = 2000.0)) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(16.dp)) {
+            com.chanuka.tally.ui.home.MonthlySavingCard {}
+        }
+    }
     @Test fun wholeAppLight() = shot("0_app", false) { TallyApp() }
     @Test fun homeEmpty() = shot("9_home_empty", false, state = TallyState()) { HomeScreen(period, {}, {}, {}) }
     @Test fun homeEmptyConnected() = shot("9_home_empty_connected", true, state = TallyState(gmail = com.chanuka.tally.data.GmailState.Connected(System.currentTimeMillis(), 0))) { HomeScreen(period, {}, {}, {}) }

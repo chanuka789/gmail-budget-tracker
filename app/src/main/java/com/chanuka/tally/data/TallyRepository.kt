@@ -318,6 +318,7 @@ class TallyRepository private constructor(private val context: Context) {
             // Emails DeepSeek couldn't read this time are read again on the next check, before anything is added from them.
             prefsSp.edit().putStringSet(KEY_AI_RETRY, result.retry.take(2000).toSet()).apply()
             fixBankAmountsOnce(client)
+            remitOnce(client)
             val now = System.currentTimeMillis()
             prefsSp.edit().putBoolean(KEY_CONNECTED, true).putLong(KEY_LAST_SYNC, now).apply()
             rememberPace(pace, started, result.checked)
@@ -463,6 +464,7 @@ class TallyRepository private constructor(private val context: Context) {
     /** Things that run after purchases arrive: duplicates joined, subscriptions found and last month's summary. */
     suspend fun afterNewPurchases(): Unit = withContext(Dispatchers.Default) {
         cashPlaces()
+        rightWay()
         reconcileMoves()
         dedupe()
         linkRefunds()
@@ -682,6 +684,8 @@ class TallyRepository private constructor(private val context: Context) {
             money.saveRule(MerchantRuleEntity(merchantKey(p.merchant), to.name, p.domain))
             db.purchases().recategorize(p.merchant, to.name)
         }
+        // Put in Subscriptions: it shows on the Subscriptions screen straight away.
+        if (to == Category.Subscriptions) withContext(Dispatchers.Default) { detectSubscriptions() }
     }
 
     suspend fun markChecked(p: Purchase): Unit = withContext(Dispatchers.Default) { db.purchases().byId(p.id)?.let { db.purchases().update(it.copy(needsCheck = false)) } }
@@ -757,6 +761,12 @@ class TallyRepository private constructor(private val context: Context) {
         parts.drop(1).forEachIndexed { i, (c, amount, company) ->
             db.purchases().insert(part(c, amount, company).copy(id = 0, sourceKey = "split:${e.id}:$i:${System.nanoTime()}", linkedKeys = null))
         }
+    }
+
+    /** Takes back a split of ATM cash: its parts go, and the withdrawal shows again with all its cash. */
+    suspend fun unsplitCash(withdrawalId: Long): Unit = withContext(Dispatchers.Default) {
+        if (db.purchases().byId(withdrawalId)?.isWithdrawal != true) return@withContext
+        db.purchases().deleteParts("split:$withdrawalId:")
     }
 
     /** Splits an ATM withdrawal into what the cash was spent on. Each part becomes a cash spend. */
@@ -838,6 +848,7 @@ class TallyRepository private constructor(private val context: Context) {
             db.purchases().insert(e)
             // You said it wasn't cash after all: Tally leaves it as you put it back.
             if (s.reason == "cash") prefsSp.edit().putStringSet(KEY_CASH_KEEP, prefsSp.getStringSet(KEY_CASH_KEEP, emptySet()).orEmpty() + e.sourceKey).apply()
+            if (s.reason == "kind") prefsSp.edit().putStringSet(KEY_KIND_KEEP, prefsSp.getStringSet(KEY_KIND_KEEP, emptySet()).orEmpty() + e.sourceKey).apply()
             if (s.reason == "learned") db.purchases().byId(e.id)?.let { db.purchases().update(it.copy(needsCheck = true, checkReason = "You undid what Tally learned")) }
             afterNewPurchases()
             return@withContext
@@ -1077,6 +1088,106 @@ class TallyRepository private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Money that was saved the wrong way round: "Hasitha paid you" (money a friend paid you back) becomes money in, and a
+     * card payment at an exchange company (like Unimoni) becomes money sent home, never spending. Each change can be undone.
+     */
+    private suspend fun rightWay() {
+        val keep = prefsSp.getStringSet(KEY_KIND_KEEP, emptySet()).orEmpty()
+        for (e in db.purchases().all()) {
+            if (e.kind != "spend" || e.isWithdrawal || e.amount <= 0 || !e.sources.contains("Email") || e.sourceKey in keep) continue
+            val paid = com.chanuka.tally.domain.parse.ReceiptParsers.paidYou.find(e.summary)
+            when {
+                paid != null -> {
+                    snapshot(e, "kind", "Someone paid you: it's money in")
+                    db.purchases().update(e.copy(kind = "in", category = Category.Other.name, needsCheck = false, checkReason = null,
+                        merchant = paid.groupValues[1].trim().ifBlank { e.merchant }, summary = DECIDED + e.summary.removePrefix(DECIDED)))
+                }
+                com.chanuka.tally.domain.parse.ReceiptParsers.isRemittance(e.merchant) -> {
+                    snapshot(e, "kind", "Money sent home through an exchange")
+                    db.purchases().update(e.copy(kind = "out", category = Category.Other.name, needsCheck = false, checkReason = null))
+                }
+            }
+        }
+    }
+
+    /**
+     * Cash withdrawals that were really money sent home: a CBQ card used at an exchange company (like Unimoni) was taken
+     * for cash before. Tally reads those emails again once; each one it changes can be undone.
+     */
+    private suspend fun remitOnce(client: com.chanuka.tally.data.gmail.MailSource) {
+        if (prefsSp.getBoolean(KEY_REMIT_FIXED, false)) return
+        val keep = prefsSp.getStringSet(KEY_KIND_KEEP, emptySet()).orEmpty()
+        val all = db.purchases().all()
+        val rows = all.filter { e ->
+            e.isWithdrawal && e.kind == "spend" && e.sourceKey.startsWith("gmail:") && e.sourceKey !in keep &&
+                com.chanuka.tally.domain.Duplicates.bankName("${e.sender} ${e.fromAddress.orEmpty()} ${e.summary}") == "CBQ"
+        }.take(300)
+        for (e in rows) {
+            val email = runCatching { client.fetch(e.sourceKey.removePrefix("gmail:")) }.getOrElse { ex ->
+                if (ex is kotlinx.coroutines.CancellationException || ex is com.chanuka.tally.data.gmail.GmailSlowDownException) throw ex
+                null
+            } ?: continue
+            val r = com.chanuka.tally.domain.parse.ReceiptParsers.parse(email) ?: continue
+            if (r.direction != com.chanuka.tally.domain.parse.Direction.Sent) continue
+            // Cash you already split into what you spent stays as it is; Tally asks you instead.
+            if (all.any { it.sourceKey.startsWith("split:${e.id}:") }) {
+                db.purchases().update(e.copy(needsCheck = true, checkReason = "This looks like money sent home through ${r.merchant}, not cash"))
+                continue
+            }
+            snapshot(e, "kind", "Money sent home through ${r.merchant}, not cash")
+            db.purchases().update(e.copy(kind = "out", isWithdrawal = false, merchant = r.merchant, category = Category.Other.name,
+                needsCheck = false, checkReason = null, note = e.note?.split(" · ")?.filterNot { it.startsWith("At ") }?.joinToString(" · ")?.ifBlank { null }))
+        }
+        prefsSp.edit().putBoolean(KEY_REMIT_FIXED, true).apply()
+    }
+
+    /**
+     * You said where money that left an account went: Tally adds it arriving in [to], at the day's rate (change the amount
+     * if your bank shows another), and joins the two so neither is spending or income.
+     */
+    suspend fun sentTo(p: Purchase, to: Account): Unit = withContext(Dispatchers.Default) {
+        val out = db.purchases().byId(p.id) ?: return@withContext
+        val got = com.chanuka.tally.domain.Money.convert(out.amount, out.currency, to.currency, rates.value)
+        val accounts = money.accounts().map { it.toDomain() }
+        val from = com.chanuka.tally.domain.Money.accountOf(out.toDomain(), accounts)?.name ?: com.chanuka.tally.domain.parse.ReceiptParsers.senderName(out.sender)
+        db.purchases().update(out.copy(transferId = out.id, merchant = "Transfer to ${to.name}", needsCheck = false, checkReason = null,
+            summary = DECIDED + out.summary.removePrefix(DECIDED)))
+        if (!db.purchases().isKnown("sent:${out.id}")) db.purchases().insert(out.copy(
+            id = 0, sourceKey = "sent:${out.id}", kind = "in", merchant = "Transfer from $from", amount = got, currency = to.currency,
+            amountQar = Currency.toQar(got, to.currency, rates.value), accountId = to.id, transferId = out.id, cardLast4 = null,
+            sources = "Manual", sender = "Added by you", needsCheck = false, linkedKeys = null, balanceAfter = null, checkReason = null,
+            note = "Amount at the day's rate. Change it if your bank shows another.", company = to.company,
+        ))
+    }
+
+    /**
+     * Changes a payment's name, amount, currency and date, and which way the money went: minus is money out, plus is
+     * money in. A payment you make plus is money received (or a refund, if it already was one).
+     */
+    suspend fun editPayment(p: Purchase, merchant: String, amount: Double, currency: String, date: LocalDate, moneyIn: Boolean): Unit = withContext(Dispatchers.Default) {
+        val e = db.purchases().byId(p.id) ?: throw java.io.IOException("That payment isn't in Tally any more")
+        val size = kotlin.math.abs(amount)
+        if (size <= 0) throw java.io.IOException("Type an amount above 0")
+        val wasRefund = e.kind == "spend" && e.amount < 0
+        val x = when {
+            e.isWithdrawal || e.transferId != null -> e.copy(amount = size)
+            moneyIn && wasRefund -> e.copy(amount = -size)
+            moneyIn && e.kind == "spend" -> e.copy(kind = "in", amount = size, category = Category.Other.name, summary = DECIDED + e.summary.removePrefix(DECIDED))
+            moneyIn -> e.copy(amount = size)
+            e.kind == "in" -> e.copy(kind = "spend", amount = size, incomeId = null, summary = DECIDED + e.summary.removePrefix(DECIDED))
+            else -> e.copy(amount = size)
+        }
+        val signed = x.amount
+        if (x.kind != e.kind && e.sources.contains("Email")) prefsSp.edit().putStringSet(KEY_KIND_KEEP, prefsSp.getStringSet(KEY_KIND_KEEP, emptySet()).orEmpty() + e.sourceKey).apply()
+        db.purchases().update(x.copy(
+            merchant = merchant.trim().ifBlank { e.merchant }, currency = currency,
+            amountQar = Currency.toQar(signed, currency, rates.value), epochDay = date.toEpochDay(), needsCheck = false, checkReason = null,
+        ))
+        if (e.kind == "spend" && x.kind == "spend" && merchant.trim().isNotBlank() && merchant.trim() != e.merchant) teach(e.merchant) { it.copy(merchant = merchant.trim()) }
+        afterNewPurchases()
+    }
+
     // ---- Accounts: chosen by hand, main accounts, and the bank's own balance ----
 
     /** Puts a payment on an account by hand, or on none ([com.chanuka.tally.domain.NO_ACCOUNT]); null lets Tally choose again. */
@@ -1100,7 +1211,7 @@ class TallyRepository private constructor(private val context: Context) {
         val a = every.firstOrNull { it.id == accountId } ?: return@withContext null
         com.chanuka.tally.domain.Money.balance(
             a, db.purchases().all().map { it.toDomain() }, money.incomes().map { it.toDomain() }, rates.value,
-            until?.toLocalDate() ?: LocalDate.now(), every, until,
+            until?.toLocalDate() ?: LocalDate.now(), every, until, money.deposits().map { it.toDomain() },
         )
     }
 
@@ -1321,6 +1432,17 @@ class TallyRepository private constructor(private val context: Context) {
         _goal.value = g
     }
 
+    // A monthly amount to save, for each side, kept in QAR.
+    private val _monthly = MutableStateFlow(Book.entries.associateWith { b -> prefsSp.getLong(KEY_MONTHLY_GOAL + "_" + b.name, -1L).takeIf { it != -1L }?.let { Double.fromBits(it) } })
+    val monthlyGoals: StateFlow<Map<Book, Double?>> = _monthly.asStateFlow()
+
+    /** Sets how much to save each month on one side, or removes it with null. */
+    fun setMonthlyGoal(book: Book, qar: Double?) {
+        val k = KEY_MONTHLY_GOAL + "_" + book.name
+        if (qar == null || qar <= 0) prefsSp.edit().remove(k).apply() else prefsSp.edit().putLong(k, qar.toRawBits()).apply()
+        _monthly.value = _monthly.value + (book to qar?.takeIf { it > 0 })
+    }
+
     fun setMainCurrency(code: String) {
         prefsStore.update { it.copy(mainCurrency = code.trim().uppercase()) }
         com.chanuka.tally.domain.Display.set(code, rates.value)
@@ -1360,8 +1482,12 @@ class TallyRepository private constructor(private val context: Context) {
             val all = rows(); val inc = money.incomes().map { it.toDomain() }
             val every = money.accounts().map { it.toDomain() }
             return every.filter { it.company == (book == Book.Company) }
-                .map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value, accounts = every) }
+                .map { it to com.chanuka.tally.domain.Money.balance(it, all, inc, rates.value, accounts = every, deposits = money.deposits().map { d -> d.toDomain() }) }
         }
+        override suspend fun deposits() = if (book == Book.Personal) money.deposits().map { it.toDomain() } else emptyList()
+        override suspend fun addDeposit(d: com.chanuka.tally.domain.Deposit) = this@TallyRepository.saveDeposit(d)
+        override suspend fun monthlyGoal() = _monthly.value[book]
+        override suspend fun setMonthlyGoal(qar: Double?) = this@TallyRepository.setMonthlyGoal(book, qar)
         override suspend fun incomes() = money.incomes().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
         override suspend fun goal() = if (book == Book.Personal) _goal.value else null
         override suspend fun bills() = money.bills().map { it.toDomain() }.filter { it.company == (book == Book.Company) }
@@ -1467,6 +1593,24 @@ class TallyRepository private constructor(private val context: Context) {
                 )
             }
         }
+        // A payment you put in Subscriptions (or that was read as one) is on the Subscriptions screen too.
+        val nowKnown = money.subscriptions().map { merchantKey(it.name) }.toSet() + ignoredSubs()
+        all.filter { it.category == com.chanuka.tally.domain.Category.Subscriptions && !it.isWithdrawal }
+            .groupBy { merchantKey(it.merchant) to it.company }
+            .filter { (k, _) -> k.first !in nowKnown }
+            .forEach { (k, list) ->
+                val last = list.maxBy { it.date }
+                var d = last.date.plusMonths(1)
+                val today0 = LocalDate.now()
+                while (d.isBefore(today0)) d = d.plusMonths(1)
+                money.saveSubscription(
+                    com.chanuka.tally.data.db.SubscriptionEntity(
+                        name = last.merchant, domain = last.domain ?: sites[k.first], category = com.chanuka.tally.domain.Category.Subscriptions.name,
+                        amount = last.originalAmount, currency = last.currency, cycle = "Monthly", nextRenewalEpochDay = d.toEpochDay(),
+                        active = true, autoDetected = true, company = k.second,
+                    ),
+                )
+            }
         // Keep renewal dates moving forward, and give subscriptions without a website the one their payments show.
         val today = LocalDate.now()
         saved.forEach { s ->
@@ -1540,8 +1684,11 @@ class TallyRepository private constructor(private val context: Context) {
         private const val KEY_BANK_FIXED = "bank_amounts_fixed_1_5"
         private const val KEY_CASH_KEEP = "cash_places_kept"
         private const val KEY_UBER_FIXED = "uber_from_cbq_1_5"
+        private const val KEY_REMIT_FIXED = "remit_from_cbq_1_6"
+        private const val KEY_KIND_KEEP = "kind_kept_by_you"
+        private const val KEY_MONTHLY_GOAL = "monthly_saving_goal"
         /** Changes kept so they can be undone; the payment itself stays in Tally. */
-        val SNAPSHOTS = setOf("split", "learned", "corrected", "cash")
+        val SNAPSHOTS = setOf("split", "learned", "corrected", "cash", "kind")
         private const val KEY_GOAL_TARGET = "goal_target"
         private const val KEY_GOAL_START = "goal_start"
         private const val KEY_GOAL_BY = "goal_by"

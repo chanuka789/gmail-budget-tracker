@@ -108,6 +108,16 @@ val LocalAddSpend = staticCompositionLocalOf<() -> Unit> { {} }
 /** One place to show short messages from any screen. */
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
+/**
+ * The app's own scope, alive as long as Tally is open. Saves run here, not in the sheet or screen that asked for
+ * them: a sheet closes the moment you press Save, and work started in its own scope was cancelled with it, so a
+ * change or a new account sometimes didn't stick and had to be done again.
+ */
+val LocalAppScope = staticCompositionLocalOf<kotlinx.coroutines.CoroutineScope> { kotlinx.coroutines.MainScope() }
+
+@androidx.compose.runtime.Composable
+fun rememberAppScope(): kotlinx.coroutines.CoroutineScope = LocalAppScope.current
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
@@ -146,6 +156,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     val deposits by repo.deposits.collectAsState(initial = emptyList())
     val incomes by repo.incomes.collectAsState(initial = emptyList())
     val subscriptions by repo.subscriptions.collectAsState(initial = emptyList())
+    val monthly by repo.monthlyGoals.collectAsState()
     val rates by repo.rates.collectAsState()
     val ignoredPairs by repo.ignoredPairs.collectAsState()
     val goal by repo.goal.collectAsState()
@@ -192,11 +203,15 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         if (repo.isConnected()) { repo.syncSoon(); repo.resumeScan() } else repo.refreshRatesIfOld()
     }
-    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks, lessons) {
+    val tally = remember(matched, stored, book, company, bills, gmail, ai, prefs, allBudgets, accounts, deposits, incomes, subscriptions, rates, goal, categories, setAside, blocks, lessons, monthly) {
         val companySide = book == com.chanuka.tally.domain.Book.Company
         TallyState(
             // While "Same payment?" waits, the notification copy is left out so the payment counts once.
-            purchases = matched.first.filter { it.company == companySide },
+            // Cash you split into what you spent shows as those parts; the withdrawal itself stays in balances only.
+            purchases = run {
+                val splitCash = stored.mapNotNullTo(HashSet()) { it.splitFrom }
+                matched.first.filter { it.company == companySide && !(it.isWithdrawal && it.id in splitCash) }
+            },
             allPurchases = stored,
             moves = stored.filter { it.kind != com.chanuka.tally.domain.MoveKind.Spend && it.company == companySide },
             book = book,
@@ -209,6 +224,8 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
             budgets = allBudgets[book].orEmpty(),
             accounts = accounts.filter { it.company == companySide || (companySide.not() && it.kind == com.chanuka.tally.domain.AccountKind.Cash) },
             deposits = if (companySide) emptyList() else deposits,
+            depositsAll = deposits,
+            monthlyGoal = monthly[book],
             incomes = incomes.filter { it.company == companySide },
             incomesAll = incomes,
             accountsAll = accounts,
@@ -227,7 +244,7 @@ fun TallyApp(openPage: String? = null, onOpened: () -> Unit = {}) {
     var addSheet by remember { mutableStateOf(false) }
 
     val openAddSpend: () -> Unit = remember { { addSheet = true } }
-    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalTally provides tally, LocalAddSpend provides openAddSpend) {
+    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalAppScope provides scope, LocalTally provides tally, LocalAddSpend provides openAddSpend) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
           Box(Modifier.fillMaxSize()) {
             GlassBackground()

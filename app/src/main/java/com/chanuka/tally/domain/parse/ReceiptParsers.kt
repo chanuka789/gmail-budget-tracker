@@ -131,6 +131,31 @@ object ReceiptParsers {
     private val atmWords = Regex("""(?i)\b(atm|cash withdrawal|withdrawn)\b""")
     /** Places where a card alert means cash taken out, not a purchase: "City Exchange Najma" is an ATM. */
     val cashPlaces = Regex("""(?i)\b(atm|city exchange|cash withdrawal|cash advance)\b""")
+
+    /**
+     * Money exchange and remittance companies. A card payment there is money sent home to your own account, not cash
+     * and not spending (like Unimoni Exchange). City Exchange is the exception: there you take cash out.
+     */
+    private val remitNames = Regex("""(?i)\b(unimoni|western union|moneygram|remitly|exchange)\b""")
+    fun isRemittance(place: String): Boolean = remitNames.containsMatchIn(place) && !Regex("""(?i)city exchange""").containsMatchIn(place)
+
+    /** "Hasitha Waruna paid you QAR23.77": a friend paid you back (Splitwise and the like). The name is who paid. */
+    val paidYou = Regex("""(?i)(?:^|\n)\s*([\p{L}][\p{L}.' -]{0,40}?)\s+(?:paid|sent|transferred) you\s*(?:([A-Z]{3})\s?|([$£€₹]))?([\d,]+(?:\.\d+)?)""")
+
+    /** Money a friend paid you, read from the subject or the first lines. */
+    fun readPaidYou(email: EmailIn): ParsedReceipt? {
+        val m = paidYou.find(email.subject) ?: paidYou.find(email.text.take(600)) ?: return null
+        val amount = m.groupValues[4].replace(",", "").toDoubleOrNull()?.takeIf { it > 0 } ?: return null
+        val cur = m.groupValues[2].takeIf { it.isNotBlank() }?.let { Currency.normalize(it) }
+            ?: when (m.groupValues[3]) { "$" -> "USD"; "£" -> "GBP"; "€" -> "EUR"; "₹" -> "INR"; else -> null }
+            ?: findAmount(email.subject + "\n" + email.text)?.second ?: "QAR"
+        val name = m.groupValues[1].trim().takeIf { !it.equals("you", true) && !it.contains("@") } ?: senderName(email.from)
+        return ParsedReceipt(name, amount, cur, Category.Other, direction = Direction.Received, confident = true)
+    }
+
+    /** The fixed reader is sure and DeepSeek can't overrule it: money a friend paid you, and money sent home through an exchange. */
+    fun certain(r: ParsedReceipt, text: String): Boolean = r.confident &&
+        ((r.direction == Direction.Sent && isRemittance(r.merchant)) || (r.direction == Direction.Received && paidYou.containsMatchIn(text)))
     private val feeLine = Regex("""(?i)\b(?:charges?|fees?|commission)\b[^\d\n]{0,20}?(?:(QAR|QR|USD|AED|LKR|Rs\.?)\s?(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s?(QAR|QR|USD|AED|LKR))""")
     private val salaryWord = Regex("""(?i)\bsalary\b|\bpayroll\b|\bWPS\b""")
 
@@ -160,6 +185,8 @@ object ReceiptParsers {
                 val amount = m.groupValues[2].replace(",", "").toDoubleOrNull()
                 if (cur != null && amount != null && amount > 0) {
                     val text = newest(email.text)
+                    // A card payment at an exchange company is money sent home, never cash or spending.
+                    if (isRemittance(m.groupValues[3])) return ParsedReceipt(tidy(m.groupValues[3]), amount, cur, Category.Other, findCard(text), direction = Direction.Sent, confident = true)
                     val atm = atmWords.containsMatchIn(text) || cashPlaces.containsMatchIn(m.groupValues[3])
                     return if (atm) ParsedReceipt("ATM withdrawal", amount, cur, Category.Other, findCard(text), isWithdrawal = true)
                     else {
@@ -273,6 +300,7 @@ object ReceiptParsers {
         // Only the newest message counts: alerts quoted below it are other payments, already read on their own.
         val email = original.copy(text = newest(original.text))
         readRefund(email)?.let { return it }
+        readPaidYou(email)?.let { return it }
         if (notSpending(email)) return null
         readers.firstOrNull { it.canRead(email) }?.let { return it.read(email) }
         val words = email.subject + "\n" + email.text

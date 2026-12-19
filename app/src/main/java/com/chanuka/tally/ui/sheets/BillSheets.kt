@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -32,7 +31,7 @@ private fun fmt(v: Double) = if (v == 0.0) "" else if (v % 1.0 == 0.0) "%.0f".fo
 @Composable
 fun BillSheet(existing: Bill?, onDismiss: () -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var amount by remember { mutableStateOf(existing?.let { fmt(it.amount) } ?: "") }
@@ -92,7 +91,7 @@ fun CompanySettingsSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
     val c = LocalTallyColors.current
     val snackbar = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val info = tally.company
     var name by remember { mutableStateOf(info.name) }
     var currency by remember { mutableStateOf(info.currency) }

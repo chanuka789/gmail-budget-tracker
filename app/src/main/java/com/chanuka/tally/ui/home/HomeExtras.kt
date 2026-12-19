@@ -187,3 +187,61 @@ fun SavingsGoalCard(modifier: Modifier = Modifier, onEdit: () -> Unit) {
     }
 }
 
+
+/** The monthly saving goal: money in this month minus what was spent, against what you want to keep. Tap to set it. */
+@Composable
+fun MonthlySavingCard(modifier: Modifier = Modifier, onEdit: () -> Unit) {
+    val c = LocalTallyColors.current
+    val tally = LocalTally.current
+    val target = tally.monthlyGoal
+    Column(modifier.fillMaxWidth().glass(Tally.CardShape).padding(17.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(c.iconTint), contentAlignment = Alignment.Center) {
+                Icon(Lucide.PiggyBank, null, tint = c.iconInk, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("Save each month", style = MaterialTheme.typography.titleLarge, color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            LinkText(if (target == null) "Set up" else "Edit", onEdit, trailingIcon = Lucide.PencilLine)
+        }
+        if (target == null) {
+            Text("Pick an amount to keep every month. Tally shows what's left to spend and if you're on pace.",
+                style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(top = 8.dp))
+            return@Column
+        }
+        val today = LocalDate.now()
+        val m = remember(target, tally.purchases, tally.moves, tally.incomes, tally.rates) {
+            com.chanuka.tally.domain.Savings.month(target, tally.purchases, tally.moves, tally.incomes, tally.rates, today)
+        }
+        val reduce = LocalReduceMotion.current
+        var started by remember { mutableStateOf(reduce) }
+        LaunchedEffect(Unit) { started = true }
+        val fill by animateFloatAsState(if (started) m.fraction else 0f, tween(if (reduce) 0 else 1000, easing = FastOutSlowInEasing), label = "month")
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(shown(m.saved.coerceAtLeast(0.0)), style = MaterialTheme.typography.headlineMedium.merge(Tabular), color = c.ink)
+            Spacer(Modifier.width(6.dp))
+            Text("of ${shown(target)} this month", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(bottom = 3.dp))
+        }
+        Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(10.dp).clip(RoundedCornerShape(10.dp)).background(c.track)) {
+            if (fill > 0f) Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(c.emberLight, c.ember))))
+        }
+        Spacer(Modifier.height(10.dp))
+        val good = m.reached || m.onPace
+        Badge(
+            when {
+                m.reached -> "Goal kept so far"
+                m.onPace -> "On pace"
+                else -> "Behind by ${shown(m.expected - m.saved)}"
+            },
+            ink = if (good) c.goodInk else c.warnInk, bg = if (good) c.goodBg else c.warnBg,
+            icon = if (good) Lucide.CircleCheck else Lucide.Info,
+        )
+        Text(
+            "${shown(m.moneyIn)} in, ${shown(m.spent)} spent. " +
+                if (m.reached) "You can still spend ${shown(m.canSpend)} and keep it." else "${m.daysLeft} ${if (m.daysLeft == 1) "day" else "days"} left this month.",
+            style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.padding(top = 8.dp),
+        )
+        if (tally.incomes.isEmpty()) Text("Add your salary in Accounts so Tally can see money coming in.", style = MaterialTheme.typography.bodySmall, color = c.warnInk, modifier = Modifier.padding(top = 4.dp))
+    }
+}

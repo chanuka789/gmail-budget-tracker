@@ -24,6 +24,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -60,6 +61,12 @@ interface ChatData {
     suspend fun accounts(): List<Pair<Account, Double>>
     suspend fun incomes(): List<Income>
     suspend fun goal(): SavingsGoal?
+    /** Fixed deposits (personal side only). */
+    suspend fun deposits(): List<com.chanuka.tally.domain.Deposit> = emptyList()
+    suspend fun addDeposit(d: com.chanuka.tally.domain.Deposit) {}
+    /** How much to save each month on this side, in QAR. */
+    suspend fun monthlyGoal(): Double? = null
+    suspend fun setMonthlyGoal(qar: Double?) {}
 
     suspend fun addPayment(merchant: String, amount: Double, currency: String, category: Category, date: LocalDate, note: String?)
     suspend fun updatePayment(p: Purchase, merchant: String, amount: Double, currency: String, category: Category, date: LocalDate)
@@ -235,6 +242,21 @@ class ChatTools(private val data: ChatData) {
                 put("name", str("Like Trip to Sri Lanka")); put("target", num("In the main currency"))
                 put("by", str("YYYY-MM-DD")); put("already_saved", num("Saved so far, optional"))
             }, listOf("target"))
+        tool("get_fixed_deposits", "The user's fixed deposits: bank, amount, rate, start, maturity, what they pay at maturity and the account the money came from.")
+        tool("add_fixed_deposit", "Adds a fixed deposit under Accounts (never as a payment), from the user's words or a screenshot of the deposit. " +
+            "Before calling it, ask which of the user's accounts the money came from, so Tally takes it off that balance, or whether it was " +
+            "already gone from their balances (an older deposit: from_account \"none\"), unless the user already said. The user confirms first.",
+            buildJsonObject {
+                put("bank", str("The bank or finance company, like Dialog Finance PLC")); put("amount", num("The amount deposited"))
+                put("currency", str("ISO code like LKR or QAR")); put("rate_percent", num("Interest rate, % a year"))
+                put("start", str("YYYY-MM-DD")); put("maturity", str("YYYY-MM-DD; or give months"))
+                put("months", int("Term in months, when no maturity date is given"))
+                put("interest", buildJsonObject { put("type", "string"); putJsonArray("enum") { listOf("at_maturity", "monthly", "compound").forEach { add(JsonPrimitive(it)) } } })
+                put("from_account", str("Name of the account the money came from, exactly as get_accounts gives it, or none"))
+            }, listOf("bank", "amount", "currency", "rate_percent", "start", "from_account"))
+        tool("get_monthly_saving_goal", "How much the user wants to save each month and how this month is going: money in, spent, saved so far and on pace.")
+        tool("set_monthly_saving_goal", "Sets how much to save every month, or removes it with 0. The user confirms first.",
+            buildJsonObject { put("amount", num("Each month, in the main currency")) }, listOf("amount"))
         tool("set_main_currency", "Changes the currency all amounts are shown in. The user confirms first.",
             buildJsonObject { put("currency", str("QAR, USD, LKR, AED, EUR, GBP, SAR, INR and others")) }, listOf("currency"))
     }
@@ -265,6 +287,10 @@ class ChatTools(private val data: ChatData) {
                 "split_payment" -> splitPayment(a)
                 "set_budget" -> setBudget(a)
                 "set_savings_goal" -> setGoal(a)
+                "get_fixed_deposits" -> depositsList()
+                "add_fixed_deposit" -> addDeposit(a)
+                "get_monthly_saving_goal" -> monthly()
+                "set_monthly_saving_goal" -> setMonthly(a)
                 "set_main_currency" -> setCurrency(a)
                 "can_i_afford" -> afford(a)
                 "get_money_in" -> moneyIn(a)
@@ -600,6 +626,76 @@ class ChatTools(private val data: ChatData) {
                 "About" to "${fmt((target - already).coerceAtLeast(0.0) / months, cur)} a month"),
             danger = false,
         ) { data.setGoal(goal); "Set the goal: $name, ${fmt(target, cur)} by ${day(by)}" })
+    }
+
+    private suspend fun depositsList(): ToolResult {
+        val list = data.deposits()
+        if (list.isEmpty()) return ToolResult("""{"note":"No fixed deposits are saved yet"}""")
+        val accounts = data.accounts().map { it.first }
+        return ToolResult(buildJsonObject {
+            putJsonArray("deposits") {
+                list.forEach { d ->
+                    add(buildJsonObject {
+                        put("bank", d.bank); put("amount", fmt(d.principal, d.currency)); put("rate_percent", d.ratePercent)
+                        put("start", d.start.toString()); put("maturity", d.maturity.toString())
+                        put("at_maturity", fmt(com.chanuka.tally.domain.Money.atMaturity(d), d.currency))
+                        put("money_came_from", accounts.firstOrNull { it.id == d.fromAccountId }?.name ?: "no account (it was already gone from the balances)")
+                    })
+                }
+            }
+        }.toString())
+    }
+
+    private suspend fun addDeposit(a: JsonObject): ToolResult {
+        val bank = a.s("bank")?.trim()?.take(60) ?: return err("bank is needed")
+        val amount = a.d("amount")?.takeIf { it > 0 } ?: return err("amount must be above 0")
+        val currency = code(a.s("currency")) ?: return err("currency must be a three-letter code")
+        val rate = a.d("rate_percent")?.takeIf { it in 0.0..100.0 } ?: return err("rate_percent must be between 0 and 100")
+        val start = date(a, "start") ?: return err("start must be a date like 2026-04-07")
+        val months = (a["months"] as? JsonPrimitive)?.intOrNull
+        val maturity = date(a, "maturity") ?: months?.takeIf { it > 0 }?.let { start.plusMonths(it.toLong()) } ?: return err("give maturity or months")
+        if (!maturity.isAfter(start)) return err("maturity must be after start")
+        val type = when (a.s("interest")?.lowercase()) { "monthly" -> com.chanuka.tally.domain.InterestType.Monthly; "compound" -> com.chanuka.tally.domain.InterestType.Compound; else -> com.chanuka.tally.domain.InterestType.AtMaturity }
+        val fromName = a.s("from_account") ?: return err("Ask the user which account the money came from, or none, then call again")
+        val accounts = data.accounts().map { it.first }
+        val from = if (fromName.equals("none", true) || fromName.startsWith("no", true)) null
+            else accounts.firstOrNull { it.name.equals(fromName.trim(), true) } ?: accounts.firstOrNull { it.name.contains(fromName.trim(), true) }
+            ?: return err("There is no account called $fromName. These are the accounts: ${accounts.joinToString { it.name }}, or none")
+        val d = com.chanuka.tally.domain.Deposit(0, bank, currency, amount, rate, start, maturity, type, from?.id)
+        return ToolResult("""{"status":"waiting for the user to confirm"}""", proposal = Proposal(
+            "Add this fixed deposit?",
+            listOf(
+                "Bank" to bank, "Amount" to fmt(amount, currency), "Rate" to "${String.format(Locale.US, "%.2f", rate)}% a year",
+                "From" to day(start), "Matures" to day(maturity),
+                "At maturity" to "about ${fmt(com.chanuka.tally.domain.Money.atMaturity(d), currency)}",
+                "Money from" to (from?.name ?: "No account (already gone from your balances)"),
+            ),
+            danger = false,
+        ) { data.addDeposit(d); "Added the fixed deposit at $bank under Accounts" + (from?.let { ", taken off ${it.name}" } ?: "") })
+    }
+
+    private suspend fun monthly(): ToolResult {
+        val target = data.monthlyGoal() ?: return ToolResult("""{"note":"No monthly saving goal is set yet"}""")
+        val m = com.chanuka.tally.domain.Savings.month(target, data.purchases(), data.moves(), data.incomes(), ratesMap(), data.today())
+        return ToolResult(buildJsonObject {
+            put("each_month", money(target)); put("money_in_this_month", money(m.moneyIn)); put("spent_this_month", money(m.spent))
+            put("saved_so_far", money(m.saved)); put("should_have_by_now", money(m.expected)); put("on_pace", m.onPace)
+            put("reached", m.reached); put("days_left", m.daysLeft); put("can_still_spend", money(m.canSpend))
+            if (data.incomes().isEmpty()) put("note", "No income is set up in Accounts, so money in may be missing. Suggest adding the salary there.")
+        }.toString())
+    }
+
+    private suspend fun setMonthly(a: JsonObject): ToolResult {
+        val amount = a.d("amount") ?: return err("amount is needed")
+        if (amount <= 0) {
+            val now = data.monthlyGoal() ?: return err("There is no monthly saving goal")
+            return ToolResult("""{"status":"waiting for the user to confirm"}""", proposal = Proposal(
+                "Remove your monthly saving goal?", listOf("Each month" to money(now)), danger = true,
+            ) { data.setMonthlyGoal(null); "Removed the monthly saving goal" })
+        }
+        return ToolResult("""{"status":"waiting for the user to confirm"}""", proposal = Proposal(
+            "Save this much each month?", listOf("Each month" to fmt(amount, cur)), danger = false,
+        ) { data.setMonthlyGoal(amount * data.qarPer(cur)); "Set the monthly saving goal to ${fmt(amount, cur)}" })
     }
 
     private fun setCurrency(a: JsonObject): ToolResult {

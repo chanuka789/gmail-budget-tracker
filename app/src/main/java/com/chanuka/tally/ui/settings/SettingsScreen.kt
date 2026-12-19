@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +59,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(onDesignPreview: () -> Unit) {
     val snackbar = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val tally = LocalTally.current
 
     val p = tally.prefs
@@ -178,6 +177,7 @@ fun SettingsScreen(onDesignPreview: () -> Unit) {
                 Row(com.chanuka.tally.ui.theme.Lucide.Tag, "Categories", if (tally.categories.isEmpty()) "${com.chanuka.tally.domain.Category.builtIn.size} built in · add your own" else "${com.chanuka.tally.domain.Category.builtIn.size} built in · ${tally.categories.size} of yours", onClick = { sheet = "categories" })
                 Row(com.chanuka.tally.ui.theme.Lucide.CircleDollarSign, "Show amounts in", p.mainCurrency, onClick = { sheet = "currency" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Target, "Savings goal", tally.goal?.let { "${it.name} · ${com.chanuka.tally.ui.components.shown(it.target)}" } ?: "None yet", onClick = { sheet = "goal" })
+                Row(com.chanuka.tally.ui.theme.Lucide.PiggyBank, "Save each month", tally.monthlyGoal?.let { com.chanuka.tally.ui.components.shown(it) + " a month" } ?: "None yet", onClick = { sheet = "monthly" })
                 Row(com.chanuka.tally.ui.theme.Lucide.Coins, "Currencies", "Daily rates for QAR, USD, LKR, AED", onClick = { sheet = "rates" })
             }
         }
@@ -271,7 +271,7 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "disconnect" -> {
             val tally = LocalTally.current
             val snackbar = LocalSnackbar.current
-            val scope = rememberCoroutineScope()
+            val scope = com.chanuka.tally.ui.rememberAppScope()
             com.chanuka.tally.ui.components.TallyDialog(
                 title = "Disconnect Google?",
                 text = "Tally stops reading your Gmail, and Google removes Tally's access. Your saved spending, accounts and settings stay. Drive backup pauses until you connect again. To connect, tap Gmail and pick an account.",
@@ -293,6 +293,7 @@ private fun SettingsSheets(sheet: String?, close: () -> Unit) {
         "currency" -> com.chanuka.tally.ui.sheets.ShownCurrencySheet(close)
         "categories" -> com.chanuka.tally.ui.sheets.CategoriesSheet(close)
         "goal" -> com.chanuka.tally.ui.sheets.SavingsGoalSheet(close)
+        "monthly" -> com.chanuka.tally.ui.sheets.MonthlySavingSheet(close)
         "backup" -> com.chanuka.tally.ui.sheets.BackupSheet(close)
         "scan" -> com.chanuka.tally.ui.sheets.ScanSheet(close)
         "listener" -> {

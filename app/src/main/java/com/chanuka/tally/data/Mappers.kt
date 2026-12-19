@@ -39,6 +39,7 @@ fun PurchaseEntity.toDomain() = Purchase(
     needsCheck = needsCheck,
     note = note,
     gmailId = sourceKey.removePrefix("gmail:").takeIf { sourceKey.startsWith("gmail:") },
+    splitFrom = if (sourceKey.startsWith("split:")) sourceKey.split(":").getOrNull(1)?.toLongOrNull() else null,
     kind = com.chanuka.tally.domain.MoveKind.of(kind),
     company = company,
     transferId = transferId,
@@ -57,8 +58,9 @@ fun Account.toEntity() = AccountEntity(id, name, kind.name, currency, openingBal
 fun DepositEntity.toDomain() = Deposit(
     id, bank, currency, principal, ratePercent, LocalDate.ofEpochDay(startEpochDay), LocalDate.ofEpochDay(maturityEpochDay),
     InterestType.entries.firstOrNull { it.name == interestType } ?: InterestType.AtMaturity,
+    fromAccountId,
 )
-fun Deposit.toEntity() = DepositEntity(id, bank, currency, principal, ratePercent, start.toEpochDay(), maturity.toEpochDay(), interestType.name)
+fun Deposit.toEntity() = DepositEntity(id, bank, currency, principal, ratePercent, start.toEpochDay(), maturity.toEpochDay(), interestType.name, fromAccountId)
 
 fun IncomeEntity.toDomain() = Income(id, name, amount, currency, payDay, accountId, LocalDate.ofEpochDay(startEpochDay), repeatsMonthly, company)
 fun Income.toEntity() = IncomeEntity(id, name, amount, currency, payDay, accountId, start.toEpochDay(), repeatsMonthly, company)

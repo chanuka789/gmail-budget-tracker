@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -252,7 +251,7 @@ fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
     val c = LocalTallyColors.current
     val snackbar = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val tally = LocalTally.current
     val context = LocalContext.current
     var next by remember { mutableStateOf<String?>(null) }
@@ -283,6 +282,17 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             Text("${p.date.format(fullDate)} · ${p.time}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.soft)
         }
         ChangedByTally(p) { onDismiss() }
+        // A part of split ATM cash: the withdrawal itself is hidden from lists, so its story is told here.
+        val cashFrom = p.splitFrom?.let { id -> tally.allPurchases.firstOrNull { it.id == id && it.isWithdrawal } }
+        if (cashFrom != null) {
+            Spacer(Modifier.height(16.dp))
+            TallyBanner(
+                "Paid in ATM cash",
+                "Part of the ${com.chanuka.tally.ui.components.shown(cashFrom.amount)} you took out on ${cashFrom.date.format(fullDate)}. The withdrawal itself isn't spending, so only the parts show.",
+                BannerKind.Info, action = "Undo the split",
+                onAction = { scope.launch { tally.repo?.unsplitCash(cashFrom.id); snackbar.showSnackbar("The withdrawal is back in one piece") }; onDismiss() },
+            )
+        }
         if (p.needsCheck) {
             Spacer(Modifier.height(16.dp))
             TallyBanner(
@@ -307,6 +317,18 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
             if (p.sender.isNotBlank()) InfoRow("From", p.sender)
             InfoRow("Found in", p.sources.joinToString(" + ") { it.label })
             p.cardLast4?.let { InfoRow("Card", "•••• $it") }
+        }
+        Spacer(Modifier.height(12.dp))
+        TallyCard(padding = 16.dp, onClick = { next = "edit" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Lucide.PencilLine, null, tint = c.accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Edit amount and name", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = c.ink)
+                    Text("Change the amount, date, or minus and plus", style = MaterialTheme.typography.bodyMedium, color = c.soft)
+                }
+                Icon(Lucide.ChevronRight, null, tint = c.soft, modifier = Modifier.size(18.dp))
+            }
         }
         Spacer(Modifier.height(12.dp))
         NoteCard(p)
@@ -375,6 +397,7 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
         "account" -> AccountPickerSheet(p) { next = null }
         "subscription" -> MakeSubscriptionSheet(p) { next = null; onDismiss() }
         "email" -> EmailSheet(p) { next = null }
+        "edit" -> EditPaymentSheet(p) { saved -> next = null; if (saved) onDismiss() }
     }
 }
 
@@ -383,7 +406,7 @@ internal fun PaymentDetailsSheet(p: Purchase, onDismiss: () -> Unit) {
 private fun NoteCard(p: Purchase) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var text by remember(p.id) { mutableStateOf(p.note.orEmpty()) }
     val changed = text.trim() != p.note.orEmpty().trim()
@@ -407,7 +430,7 @@ private fun NoteCard(p: Purchase) {
 @Composable
 private fun MoveSideSheet(p: Purchase, onDone: (moved: Boolean) -> Unit) {
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     val toCompany = !p.company
     val name = if (toCompany) tally.company.shownName else "Personal"

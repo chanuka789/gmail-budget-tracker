@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +81,7 @@ fun CategoriesSheet(onDismiss: () -> Unit) {
 fun CategoryEditSheet(existing: Category?, onDone: (Category?) -> Unit) {
     val tally = LocalTally.current
     val c = LocalTallyColors.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var name by remember { mutableStateOf(existing?.label ?: "") }
     var colour by remember { mutableStateOf(existing?.argb ?: Category.palette[(tally.categories.size) % Category.palette.size]) }

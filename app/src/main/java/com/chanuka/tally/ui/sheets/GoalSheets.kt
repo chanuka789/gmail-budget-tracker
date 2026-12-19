@@ -35,7 +35,7 @@ fun SavingsGoalSheet(onDismiss: () -> Unit) {
     val tally = LocalTally.current
     val c = LocalTallyColors.current
     val snackbar = LocalSnackbar.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val now = tally.goal
     val cur = Display.currency
     var name by remember { mutableStateOf(now?.name ?: "") }
@@ -93,5 +93,36 @@ fun ShownCurrencySheet(onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         Text("Rates come from a daily feed; you can set your own in Currencies.", style = MaterialTheme.typography.bodySmall, color = c.soft)
+    }
+}
+
+/** Set, change or remove how much to save every month, on the side you're looking at. Typed in the shown currency, kept in QAR. */
+@Composable
+fun MonthlySavingSheet(onDismiss: () -> Unit) {
+    val tally = LocalTally.current
+    val c = LocalTallyColors.current
+    val snackbar = LocalSnackbar.current
+    val scope = com.chanuka.tally.ui.rememberAppScope()
+    val now = tally.monthlyGoal
+    val cur = Display.currency
+    var amount by remember { mutableStateOf(now?.let { exact(Display.of(it)).replace(",", "") } ?: "") }
+    val a = parseAmount(amount)
+    TallySheet(onDismiss) {
+        SheetTitle("Save each month", "Tally counts this month's money in, minus what you spend, and shows if you're keeping this amount.")
+        TallyField(amount, { amount = it }, "Amount each month ($cur)", number = true, error = amountError(amount, a))
+        if (tally.incomes.isEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("Add your salary in Accounts so Tally can see money coming in.", style = MaterialTheme.typography.bodyMedium, color = c.warnInk)
+        }
+        Spacer(Modifier.height(20.dp))
+        PrimaryButton("Save", {
+            tally.repo?.setMonthlyGoal(tally.book, a!! * Display.qarPer)
+            scope.launch { snackbar.showSnackbar("You'll save $cur ${exact(a!!)} each month") }
+            onDismiss()
+        }, Modifier.fillMaxWidth(), enabled = a != null && a > 0)
+        if (now != null) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Remove", { tally.repo?.setMonthlyGoal(tally.book, null); onDismiss() }, Modifier.fillMaxWidth(), danger = true)
+        }
     }
 }

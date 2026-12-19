@@ -160,6 +160,8 @@ data class DepositEntity(
     val maturityEpochDay: Long,
     /** "AtMaturity", "Monthly" or "Compound". */
     val interestType: String,
+    /** The account the money came out of, or null when no balance should drop (an older deposit). */
+    val fromAccountId: Long? = null,
 )
 
 /** Salary or other income that lands every month. */
@@ -364,7 +366,7 @@ interface MoneyDao {
         DepositEntity::class, IncomeEntity::class, SubscriptionEntity::class, RateEntity::class, SummaryEntity::class,
         BillEntity::class, SetAsideEntity::class, EmailBlockEntity::class, LessonEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class TallyDatabase : RoomDatabase() {
@@ -417,10 +419,17 @@ abstract class TallyDatabase : RoomDatabase() {
             }
         }
 
+        /** Fixed deposits remember the account their money came from. Saved deposits take nothing off any balance. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `deposits` ADD COLUMN `fromAccountId` INTEGER")
+            }
+        }
+
         @Volatile private var instance: TallyDatabase? = null
         fun get(context: Context): TallyDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TallyDatabase::class.java, "tally.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }

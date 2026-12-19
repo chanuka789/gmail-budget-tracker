@@ -33,7 +33,7 @@ private val dayTime = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm")
 fun DuplicatesScreen(onBack: () -> Unit) {
     val c = LocalTallyColors.current
     val tally = LocalTally.current
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val snackbar = LocalSnackbar.current
     var pairs by remember { mutableStateOf<List<Duplicates.Pair>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }

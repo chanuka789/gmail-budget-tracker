@@ -37,7 +37,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +119,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
         all.filter { !it.isWithdrawal && if (period.wholeYear) it.date.year == period.month.year else YearMonth.from(it.date) == period.month }
     }
     val recent = remember(inPeriod) { inPeriod.take(5) }
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
 
     // Swipe left or right anywhere on Home to change month (or year).
     var drag by remember { mutableFloatStateOf(0f) }
@@ -258,6 +257,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
                     item { MonthCompareCard(all, period.month, Modifier.enterOnce(5)) }
                     item { HeatmapCard(all, period.month, Modifier.enterOnce(6), onDay = onSeeAll) }
                     if (!tally.isCompany) item { SavingsGoalCard(Modifier.enterOnce(6)) { sheet = "goal" } }
+                    item { MonthlySavingCard(Modifier.enterOnce(6)) { sheet = "monthly" } }
                 }
                 if (!period.wholeYear && period.month.isBefore(current)) {
                     item { MonthlySummaryCard(period.month, Modifier.enterOnce(6)) }
@@ -281,6 +281,7 @@ fun HomeScreen(period: Period, onPeriod: (Period) -> Unit, onSeeAll: () -> Unit,
     when (sheet) {
         "budgets" -> com.chanuka.tally.ui.sheets.BudgetsSheet { sheet = null }
         "goal" -> com.chanuka.tally.ui.sheets.SavingsGoalSheet { sheet = null }
+        "monthly" -> com.chanuka.tally.ui.sheets.MonthlySavingSheet { sheet = null }
         "scan" -> com.chanuka.tally.ui.sheets.ScanSheet { sheet = null }
         "key" -> com.chanuka.tally.ui.sheets.DeepSeekKeySheet { sheet = null }
         "gmail" -> GmailSheet(tally, onScan = { sheet = "scan" }) { sheet = null }
@@ -417,7 +418,7 @@ private fun MonthlySummaryCard(month: YearMonth, modifier: Modifier = Modifier) 
     val tally = LocalTally.current
     val c = LocalTallyColors.current
     val repo = tally.repo
-    val scope = rememberCoroutineScope()
+    val scope = com.chanuka.tally.ui.rememberAppScope()
     val flow = remember(month, repo) { repo?.summary(month) ?: kotlinx.coroutines.flow.flowOf(null) }
     val text by flow.collectAsState(initial = null)
     var busy by remember(month) { mutableStateOf(false) }
@@ -569,6 +570,8 @@ fun PurchaseRow(p: Purchase, modifier: Modifier = Modifier, onClick: (() -> Unit
             p.transferId != null -> "Transfer between your accounts"
             p.amount < 0 -> "Refund · ${p.category.label}"
             p.kind == com.chanuka.tally.domain.MoveKind.In -> "Money in"
+            p.kind == com.chanuka.tally.domain.MoveKind.Out -> "Sent to your own account"
+            p.splitFrom != null && p.sender == "From ATM cash" -> "${p.category.label} · paid in ATM cash"
             else -> p.category.label
         } + if (showDate) " · ${p.date.format(dayFormat)}" else "",
         leading = { MerchantLogo(p.merchant, p.category, domain = p.domain) },
